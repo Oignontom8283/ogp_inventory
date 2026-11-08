@@ -1,6 +1,10 @@
 -- What goes between the server and the client. The client never sees the data of the items (those stay on the server): it gets a short
--- description of each item, the limits, what is used, the ammunition and the weapons carried; and it asks for things (pick up, use, take the
--- ammunition out, take a weapon out). The server checks every request and does it or refuses.
+-- description of each item (and the cell it is in), the limits, what is used, the ammunition and the weapons carried; and it asks for things
+-- (move, pick up, use, take the ammunition out, take a weapon out, sort). The server checks every request and does it or refuses.
+--
+-- The client does not wait: it does a move at once on its own copy (the rules are in sh_grid.lua, the same on both sides) and sends the request
+-- with a number. Each description the server sends says the number of the last request it has dealt with (`ack`), so the client knows which of
+-- its moves are settled and which it must still show on top of what the server says.
 
 local Inventory = OGP.Inventory
 local Limits = Inventory.Limits
@@ -10,7 +14,9 @@ util.AddNetworkString("ogp_inv_do")     -- client to server: a request
 util.AddNetworkString("ogp_inv_ask")    -- client to server: send the state again
 util.AddNetworkString("ogp_inv_result") -- server to client: a request was refused (or a message)
 
-local OP_TAKE, OP_USE, OP_AMMO_OUT, OP_WEAPON_OUT = 1, 2, 3, 4
+local OP_TAKE, OP_USE, OP_AMMO_OUT, OP_WEAPON_OUT, OP_MOVE, OP_SORT = 1, 2, 3, 4, 5, 6
+
+local acks = {} -- player -> the number of the last request dealt with
 
 -- The description -----------------------------------------------------------------------------------------------------------------------------
 
@@ -31,22 +37,21 @@ end
 function Inventory.Snapshot(ply)
     local items = {}
     for _, item in ipairs(Inventory.Items(ply)) do
+        local max = Limits.StackFor(Inventory.GetHandler(item.handler), item.class)
         items[#items + 1] = {
-            id = item.id, name = item.name, model = item.model, category = item.category, count = item.count, weight = item.weight,
-            actions = actionsOf(item),
+            id = item.id, slot = item.slot, stack = item.stack, max = max == math.huge and 1e9 or max,
+            name = item.name, model = item.model, class = item.class, category = item.category, count = item.count, weight = item.weight,
+            actions = actionsOf(item), weaponSlot = item.handler == "ogp_inventory.weapon" and item.data.slot or nil,
+            weaponSlotPos = item.handler == "ogp_inventory.weapon" and item.data.slotPos or nil,
         }
     end
     local categories = {}
     for _, id in ipairs(Inventory.Categories()) do categories[#categories + 1] = { id = id, name = Inventory.GetCategory(id).name } end
 
-    local carried = {}
-    for _, weapon in ipairs(ply:GetWeapons()) do
-        carried[#carried + 1] = { class = weapon:GetClass(), name = Inventory.NiceName(weapon:GetClass(), weapon:GetModel()), model = weapon:GetModel() }
-    end
-
+    -- the weapons carried are not sent: the client reads them from the game (their slot and name are only right there)
     return {
         items = items, categories = categories, limits = Limits.Snapshot(Inventory.Categories()), usage = Inventory.Usage(ply),
-        ammo = Inventory.Ammo.Reserve(ply), weapons = carried,
+        cells = Inventory.Cells(ply), ammo = Inventory.Ammo.Reserve(ply), ack = acks[ply] or 0,
     }
 end
 
@@ -95,7 +100,7 @@ Inventory.Reply = reply
 
 -- The requests ----------------------------------------------------------------------------------------------------------------------------------
 
-local RATE, BURST = 8, 16 -- requests a second, and how many at once
+local RATE, BURST = 20, 40 -- requests a second, and how many at once: moving things around is quick
 local buckets = {}
 
 local function allowed(ply)
@@ -111,26 +116,36 @@ end
 
 net.Receive("ogp_inv_do", function(_, ply)
     if not IsValid(ply) then return end
-    local op = net.ReadUInt(4)
+    local op, seq = net.ReadUInt(4), net.ReadUInt(32)
     if not allowed(ply) then return end
 
+    local ok, why = true, nil
     if op == OP_TAKE then
-        local ent = Entity(net.ReadUInt(16))
-        local item, why = Inventory.Take(ply, ent)
-        reply(ply, item ~= false, item and ("Picked up " .. item.name) or why)
+        local item
+        item, why = Inventory.Take(ply, Entity(net.ReadUInt(16)))
+        ok = item ~= false
+        reply(ply, ok, item and ("Picked up " .. item.name) or why)
+        why = nil
     elseif op == OP_USE then
-        local id, action, count = net.ReadString(), net.ReadString(), net.ReadUInt(16)
-        local ok, why = Inventory.Use(ply, id, action, count)
-        if not ok then reply(ply, false, why) end
+        local slot, action, count = net.ReadUInt(16), net.ReadString(), net.ReadUInt(16)
+        local item = Inventory.At(ply, slot)
+        -- a count of 0 is all of the stack (a stack can be bigger than the 65535 a count holds)
+        if item then ok, why = Inventory.Use(ply, item.id, action, count > 0 and count or item.count) else ok, why = false, "there is nothing in that cell" end
     elseif op == OP_AMMO_OUT then
-        local name, count = net.ReadString(), net.ReadUInt(16)
-        local ok, why = Inventory.UnequipAmmo(ply, name, count)
-        if not ok then reply(ply, false, why) end
+        local name, count, slot = net.ReadString(), net.ReadUInt(16), net.ReadUInt(16)
+        ok, why = Inventory.UnequipAmmo(ply, name, count > 0 and count or nil, slot > 0 and slot or nil)
     elseif op == OP_WEAPON_OUT then
-        local ok, why = Inventory.StoreWeapon(ply, net.ReadString())
-        if not ok then reply(ply, false, why) end
+        local class, slot = net.ReadString(), net.ReadUInt(16)
+        ok, why = Inventory.StoreWeapon(ply, class, slot > 0 and slot or nil)
+    elseif op == OP_MOVE then
+        local from, to, count = net.ReadUInt(16), net.ReadUInt(16), net.ReadUInt(16)
+        ok, why = Inventory.Move(ply, from, to, count > 0 and count or nil)
+    elseif op == OP_SORT then
+        ok, why = Inventory.Sort(ply)
     end
-    -- the ammunition and the weapons carried changed too: the description is sent again
+    if not ok and why then reply(ply, false, why) end
+    acks[ply] = seq
+    -- the description is sent at once, with the number of this request: the client sees it settled (or put right)
     send(ply)
 end)
 
@@ -138,4 +153,4 @@ net.Receive("ogp_inv_ask", function(_, ply)
     if IsValid(ply) and allowed(ply) then send(ply) end
 end)
 
-hook.Add("PlayerDisconnected", "OGPInventory.Net", function(ply) buckets[ply], pending[ply] = nil, nil end)
+hook.Add("PlayerDisconnected", "OGPInventory.Net", function(ply) buckets[ply], pending[ply], acks[ply] = nil, nil, nil end)

@@ -74,69 +74,6 @@ return function(T, Mock, root, coreRoot)
         T.raises(function() D.Hide("inventory") end, "which addon")
     end)
 
-    T.test("the display that comes with the addon is a window: items, category, model, actions, what is carried", function()
-        local world, server, client, ply, Inv = setup({ ui = true })
-        local D = client.env.OGP.Inventory.Display
-        local C = client.env.OGP.Inventory.Client
-        local UI = client.env.OGP.UI
-        ply.ammo = { Pistol = 30 }
-        ply:Give("weapon_pistol")
-        for _ = 1, 3 do Inv.Take(ply, prop(server.env, { mass = 4 })) end
-        Inv.Take(ply, prop(server.env, { model = "models/props_junk/crate.mdl", mass = 2 }))
-        world:Flush()
-
-        T.eq(D.GetActive(), "ogp_inventory.default")
-        client:Press(client.env.KEY_I)
-        world:Flush()
-        local window = UI.Windows.Get("ogp_inventory.window")
-        T.truthy(window:IsOpen(), "the key opens it")
-
-        local list = walk(window, "Table")[1]
-        T.eq(#list:GetRows(), 2)
-        T.eq(list:GetRows()[1].name, "oildrum001")
-        T.eq(list:GetRows()[1].count, "x3")
-        T.eq(list:GetRows()[1].weight, "12.0")
-        local texts = {}
-        for _, l in ipairs(walk(window, "Label")) do texts[#texts + 1] = l:GetText() end
-        T.contains(table.concat(texts, "|"), "Slots 2 / 30")
-        T.contains(table.concat(texts, "|"), "Pistol  x30", "the ammunition carried")
-        T.contains(table.concat(texts, "|"), "weapon_pistol", "the weapon carried")
-
-        -- an item is chosen: its model, its name, its actions
-        list:SetValue(list:GetRows()[1].id)
-        world:Flush()
-        local model = walk(window, "Model")[1]
-        T.eq(model:GetModel(), "models/props_c17/oildrum001.mdl")
-        local buttons = {}
-        for _, b in ipairs(walk(window, "Button")) do buttons[#buttons + 1] = b:GetText() end
-        T.contains(table.concat(buttons, "|"), "Place|Place x3")
-
-        -- the buttons really ask the server
-        local place
-        for _, b in ipairs(walk(window, "Button")) do if b:GetText() == "Place" then place = b end end
-        ply.traceHit = { pos = server.env.Vector(100, 0, 0) }
-        place:DoClick()
-        world:Flush()
-        T.eq(Inv.Find(ply, list:GetRows()[1].id).count, 2)
-
-        for _, b in ipairs(walk(window, "Button")) do
-            if b:GetText() == "Store" then b:DoClick() break end
-        end
-        world:Flush()
-        T.eq(ply:GetAmmoCount("Pistol"), 0, "the ammunition went in the inventory")
-
-        -- the category filter
-        local select = walk(window, "Dropdown")[1]
-        select:SetValue("ammo")
-        world:Flush()
-        T.eq(#walk(window, "Table")[1]:GetRows(), 1)
-        T.eq(walk(window, "Table")[1]:GetRows()[1].name, "Pistol ammunition")
-
-        client:Release(client.env.KEY_I)
-        client:Press(client.env.KEY_I)
-        T.falsy(window:IsOpen(), "the key closes it")
-    end)
-
     T.test("another display replaces the window, and an addon can hide the window altogether", function()
         local world, _, client = setup({ ui = true })
         local D = client.env.OGP.Inventory.Display

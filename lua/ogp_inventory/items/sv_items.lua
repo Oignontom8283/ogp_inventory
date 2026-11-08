@@ -167,6 +167,14 @@ local function canonical(value, depth)
 end
 Inventory.Canonical = canonical
 
+-- A short text that stands for a signature: the client is told this instead of the signature (which holds the data), and it is enough for it
+-- to know which items stack. The server compares the signatures themselves.
+function Inventory.Hash(text)
+    local h = 5381
+    for i = 1, #text do h = (h * 33 + string.byte(text, i)) % 4294967296 end
+    return string.format("%08x%x", h, #text)
+end
+
 -- The text that decides whether two items stack: same handler, same class, same model, same data.
 function Inventory.Signature(handlerId, class, model, data)
     return handlerId .. "|" .. tostring(class) .. "|" .. tostring(model) .. "|" .. canonical(data)
@@ -193,5 +201,6 @@ function Inventory.NewItem(handler, class, data, info)
         name = info.name or niceName(class, model), model = model, category = category, weight = math.max(0, tonumber(info.weight) or 0),
     }
     if handler.Signature then item.sig = handler.Signature(item) else item.sig = Inventory.Signature(handler.id, class, model, item.data) end
+    item.stack = Inventory.Hash(item.sig)
     return item
 end

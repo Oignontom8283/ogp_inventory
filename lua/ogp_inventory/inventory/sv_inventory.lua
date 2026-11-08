@@ -56,10 +56,26 @@ local function load(ply)
                 item.weight = tonumber(item.weight) or 0
                 item.category = Inventory.GetCategory(item.category) and item.category or "other"
                 item.sig = item.sig or Inventory.Signature(item.handler, item.class, item.model, item.data)
+                item.stack = Inventory.Hash(item.sig)
                 inv.items[#inv.items + 1] = item
             end
         end
         inv.nextId = math.max(1, math.floor(tonumber(stored.nextId) or 1))
+    end
+    -- every item in a cell of its own: the ones that have none (an older file) or share one are put in the first cell that is free
+    local taken, orphans = {}, {}
+    for _, item in ipairs(inv.items) do
+        local slot = tonumber(item.slot)
+        if slot and slot >= 1 and slot % 1 == 0 and not taken[slot] then
+            item.slot = slot
+            taken[slot] = true
+        else
+            orphans[#orphans + 1] = item
+        end
+    end
+    local limit = Limits.Effective("slots")
+    for _, item in ipairs(orphans) do
+        item.slot = Inventory.Grid.FirstFree(inv.items, math.max(limit == math.huge and #inv.items or limit, #inv.items) + #orphans) or 1
     end
     return inv
 end
@@ -83,6 +99,22 @@ function Inventory.Find(ply, id)
     return nil
 end
 
+-- How many cells the grid has: those of the limit, and more if an item is further.
+function Inventory.Cells(ply)
+    local limit = Limits.Effective("slots")
+    return Inventory.Grid.Cells(Inventory.Get(ply).items, limit == math.huge and #Inventory.Get(ply).items or limit)
+end
+
+-- The items with what the grid needs to know about them: how many fit in their slot.
+local function prepared(ply)
+    local items = Inventory.Get(ply).items
+    for _, item in ipairs(items) do
+        item.max = Limits.StackFor(Inventory.GetHandler(item.handler), item.class)
+        if item.max == math.huge then item.max = 1e9 end
+    end
+    return items
+end
+
 -- What the inventory uses: { slots, weight, categories = { id = slots } }.
 function Inventory.Usage(ply)
     local usage = { slots = 0, weight = 0, categories = {} }
@@ -98,7 +130,7 @@ end
 
 -- Puts an item in. It stacks with the same item (same signature) up to the limit of a slot, and takes new slots for the rest. All or nothing:
 -- if a limit (slots, category, weight, weight of the item) does not allow it, nothing changes. Returns true, or false and why.
-function Inventory.Add(ply, entry)
+function Inventory.Add(ply, entry, preferredSlot)
     local inv = Inventory.Get(ply)
     if type(entry) ~= "table" or (entry.count or 0) < 1 then return false, "nothing to add" end
 
@@ -133,12 +165,44 @@ function Inventory.Add(ply, entry)
         local item = Inventory.DeepCopy(entry)
         item.count, item.id = count, tostring(inv.nextId)
         inv.nextId = inv.nextId + 1
+        -- in the cell the player aimed at if it is free, else the first free one
+        local cells = Inventory.Cells(ply)
+        if preferredSlot and preferredSlot >= 1 and preferredSlot <= cells and not Inventory.Grid.At(inv.items, preferredSlot) then
+            item.slot = preferredSlot
+        else
+            item.slot = Inventory.Grid.FirstFree(inv.items, cells + 1)
+        end
         inv.items[#inv.items + 1] = item
         remaining = remaining - count
     end
     changed(ply)
     return true
 end
+
+-- Moves items from a cell to another, or splits a stack (see Grid.Move for the rules). Returns true, or false and why.
+function Inventory.Move(ply, from, to, count)
+    local inv = Inventory.Get(ply)
+    local ok, why = Inventory.Grid.Move(prepared(ply), from, to, count, {
+        cells = Inventory.Cells(ply),
+        copy = Inventory.DeepCopy,
+        newId = function()
+            inv.nextId = inv.nextId + 1
+            return tostring(inv.nextId - 1)
+        end,
+    })
+    if ok and from ~= to then changed(ply) end
+    return ok, why
+end
+
+-- Puts everything in order, category after category, in the first cells.
+function Inventory.Sort(ply)
+    Inventory.Grid.Sort(prepared(ply), Inventory.Categories())
+    changed(ply)
+    return true
+end
+
+-- The item in a cell.
+function Inventory.At(ply, slot) return (Inventory.Grid.At(Inventory.Get(ply).items, slot)) end
 
 -- Takes `count` (all by default) of an item out. Returns the item taken (a copy with the count taken), or false and why.
 function Inventory.Remove(ply, id, count)
@@ -178,7 +242,7 @@ function Inventory.WhyNot(ply, ent)
     return nil
 end
 
--- Picks an object up: it goes in the inventory with all its data, and is removed from the world. Returns the item, or false and why.
+-- Picks an object up: it goes in the inventory (in the first free cell) with all its data, and is removed from the world. Returns the item, or false and why.
 function Inventory.Take(ply, ent)
     local why = Inventory.WhyNot(ply, ent)
     if why then return false, why end
@@ -257,23 +321,23 @@ end
 -- What the player carries in the game ---------------------------------------------------------------------------------------------------------
 
 -- The ammunition of the game (the reserve) goes in the inventory. Returns true, or false and why.
-function Inventory.UnequipAmmo(ply, name, count)
+function Inventory.UnequipAmmo(ply, name, count, slot)
     local have = ply:GetAmmoCount(name)
     if have <= 0 then return false, "you carry none of that" end
     count = math.max(1, math.min(have, math.floor(tonumber(count) or have)))
-    local ok, why = Inventory.Add(ply, Inventory.Ammo.NewItem(name, count))
+    local ok, why = Inventory.Add(ply, Inventory.Ammo.NewItem(name, count), slot)
     if not ok then return false, why end
     ply:RemoveAmmo(count, name)
     return true
 end
 
 -- The weapon held (by class) goes in the inventory with what is in its clips. Returns true, or false and why.
-function Inventory.StoreWeapon(ply, class)
+function Inventory.StoreWeapon(ply, class, slot)
     local weapon = ply:GetWeapon(class)
     if not IsValid(weapon) then return false, "you do not carry that" end
     local handler = Inventory.GetHandler("ogp_inventory.weapon")
     local data, info = handler.Store(weapon, ply)
-    local ok, why = Inventory.Add(ply, Inventory.NewItem(handler, class, data, info))
+    local ok, why = Inventory.Add(ply, Inventory.NewItem(handler, class, data, info), slot)
     if not ok then return false, why end
     ply:StripWeapon(class)
     return true

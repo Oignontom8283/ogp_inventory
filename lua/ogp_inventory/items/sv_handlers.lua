@@ -82,7 +82,8 @@ Inventory.RegisterHandler("ogp_inventory.weapon", {
     match = function(ent) return ent:IsWeapon() end,
     Store = function(ent)
         local model = ent:GetModel() or ""
-        return { clip1 = ent:Clip1(), clip2 = ent:Clip2() },
+        -- the column of the action bar a weapon belongs to is its own (Weapon:GetSlot, from 0), and its place in the column
+        return { clip1 = ent:Clip1(), clip2 = ent:Clip2(), slot = ent:GetSlot(), slotPos = ent:GetSlotPos() },
             { name = weaponName(ent:GetClass()), model = model, weight = Config.weapon_weight, class = ent:GetClass() }
     end,
     Restore = function(item, ply, pos, ang)

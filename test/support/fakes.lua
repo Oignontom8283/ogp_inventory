@@ -36,6 +36,9 @@ function Fakes.server(world, env)
         function e:OBBMins() return self.mins end
         function e:SetColor(c) self.color = c end
         function e:SetSkin(s) self.skin = s end
+        function e:GetPrintName() return self.printName or self.class end
+        function e:GetSlot() return self.slot or 1 end
+        function e:GetSlotPos() return self.slotPos or 0 end
         function e:Clip1() return self.clip1 or 0 end
         function e:Clip2() return self.clip2 or -1 end
         function e:SetClip1(n) self.clip1 = n end
@@ -123,6 +126,8 @@ function Fakes.player(ply, env, world)
         return env.NULL
     end
     function ply:GetWeapons() return self.weapons end
+    -- the weapon in the hand (a test sets ply.activeWeapon)
+    function ply:GetActiveWeapon() return self.activeWeapon or env.NULL end
     function ply:Give(class)
         local weapon = env.ents.Create(class)
         if not weapon:IsValid() then return env.NULL end

@@ -14,10 +14,14 @@ local suites = {
     "limits/test_limits",
     "items/test_items",
     "inventory/test_inventory",
+    "inventory/test_grid",
+    "inventory/test_predict",
     "inventory/test_take",
     "inventory/test_ammo_weapons",
     "inventory/test_net",
+    "display/test_fit",
     "display/test_display",
+    "display/test_panel",
 }
 
 for _, name in ipairs(suites) do
