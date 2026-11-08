@@ -1,0 +1,316 @@
+-- The inventory of a player, on the server. It is the only place that decides: the client asks (sv_net.lua), the server checks and does.
+--
+--   OGP.Inventory.Take(ply, ent)                 pick up an object of the world
+--   OGP.Inventory.Place(ply, id, count)          give an item back in the world, where the player looks
+--   OGP.Inventory.Use(ply, id, action, count)    do an action of the item ("equip", "eat"...; "place" is one of them)
+--   OGP.Inventory.Add(ply, item)                 put an item in (from OGP.Inventory.NewItem): stacks with the same, checks every limit
+--   OGP.Inventory.Remove(ply, id, count)         take some out
+--   OGP.Inventory.Items(ply)  .Find(ply, id)  .Usage(ply)
+--   OGP.Inventory.UnequipAmmo(ply, name, count)  the ammunition carried in the game goes in the inventory
+--   OGP.Inventory.StoreWeapon(ply, weapon)       the weapon that is held goes in the inventory
+--
+-- Hooks: "OGPInventory.CanTake"(ply, ent) returns false (and a reason) to refuse an object; "OGPInventory.Taken"(ply, item) after one is
+-- picked up; "OGPInventory.Changed"(ply) after anything changed. It is kept in garrysmod/data/ogp_inventory/players/<steamid64>.json.
+
+local Inventory = OGP.Inventory
+local Limits, Config = Inventory.Limits, Inventory.Config
+
+local FORMAT = 1
+local FOLDER = "ogp_inventory/players/"
+local SAVE_DELAY = 2
+
+local inventories = {} -- player -> { items = {...}, nextId = 1 }
+local scheduled = {}
+
+local function path(ply)
+    local id = ply.SteamID64 and ply:SteamID64()
+    if not id or id == "" then return nil end -- a bot has nothing to keep
+    return FOLDER .. id .. ".json"
+end
+
+local function save(ply)
+    scheduled[ply] = nil
+    local inv, file = inventories[ply], path(ply)
+    if not inv or not file then return end
+    OGP.Files.WriteJSON(file, { format = FORMAT, nextId = inv.nextId, items = inv.items })
+end
+
+local function changed(ply)
+    hook.Run("OGPInventory.Changed", ply)
+    if scheduled[ply] or not path(ply) then return end
+    scheduled[ply] = true
+    timer.Simple(SAVE_DELAY, function()
+        if scheduled[ply] then save(ply) end
+    end)
+end
+
+local function load(ply)
+    local inv = { items = {}, nextId = 1 }
+    local file = path(ply)
+    local stored = file and OGP.Files.ReadJSON(file, FORMAT)
+    if stored and type(stored.items) == "table" then
+        for _, item in ipairs(stored.items) do
+            if type(item) == "table" and type(item.id) == "string" and type(item.handler) == "string" and (tonumber(item.count) or 0) >= 1 then
+                item.count = math.floor(item.count)
+                item.data = type(item.data) == "table" and item.data or {}
+                item.weight = tonumber(item.weight) or 0
+                item.category = Inventory.GetCategory(item.category) and item.category or "other"
+                item.sig = item.sig or Inventory.Signature(item.handler, item.class, item.model, item.data)
+                inv.items[#inv.items + 1] = item
+            end
+        end
+        inv.nextId = math.max(1, math.floor(tonumber(stored.nextId) or 1))
+    end
+    return inv
+end
+
+function Inventory.Get(ply)
+    local inv = inventories[ply]
+    if not inv then
+        inv = load(ply)
+        inventories[ply] = inv
+    end
+    return inv
+end
+
+-- The items, in the order they came in. Do not change them: use Add and Remove.
+function Inventory.Items(ply) return Inventory.Get(ply).items end
+
+function Inventory.Find(ply, id)
+    for index, item in ipairs(Inventory.Get(ply).items) do
+        if item.id == id then return item, index end
+    end
+    return nil
+end
+
+-- What the inventory uses: { slots, weight, categories = { id = slots } }.
+function Inventory.Usage(ply)
+    local usage = { slots = 0, weight = 0, categories = {} }
+    for _, item in ipairs(Inventory.Get(ply).items) do
+        usage.slots = usage.slots + 1
+        usage.weight = usage.weight + item.weight * item.count
+        usage.categories[item.category] = (usage.categories[item.category] or 0) + 1
+    end
+    return usage
+end
+
+-- Adding and removing -----------------------------------------------------------------------------------------------------------------------
+
+-- Puts an item in. It stacks with the same item (same signature) up to the limit of a slot, and takes new slots for the rest. All or nothing:
+-- if a limit (slots, category, weight, weight of the item) does not allow it, nothing changes. Returns true, or false and why.
+function Inventory.Add(ply, entry)
+    local inv = Inventory.Get(ply)
+    if type(entry) ~= "table" or (entry.count or 0) < 1 then return false, "nothing to add" end
+
+    local handler = Inventory.GetHandler(entry.handler)
+    local stackMax = Limits.StackFor(handler, entry.class)
+    if entry.weight > Limits.Effective("item_weight") then return false, "that is too heavy for the inventory" end
+
+    -- what goes in existing stacks, and what needs new ones
+    local remaining, fill = entry.count, {}
+    for _, item in ipairs(inv.items) do
+        if remaining <= 0 then break end
+        if item.sig == entry.sig and item.count < stackMax then
+            local put = math.min(stackMax - item.count, remaining)
+            fill[#fill + 1] = { item = item, put = put }
+            remaining = remaining - put
+        end
+    end
+    local perSlot = stackMax == math.huge and remaining or stackMax
+    local newStacks = remaining > 0 and math.ceil(remaining / perSlot) or 0
+
+    local usage = Inventory.Usage(ply)
+    if usage.slots + newStacks > Limits.Effective("slots") then return false, "the inventory is full" end
+    local category = Inventory.GetCategory(entry.category)
+    if (usage.categories[entry.category] or 0) + newStacks > Limits.Effective("category." .. entry.category) then
+        return false, "there is no more room for " .. string.lower(category and category.name or entry.category)
+    end
+    if usage.weight + entry.weight * entry.count > Limits.Effective("weight") + 1e-9 then return false, "that is too heavy to carry" end
+
+    for _, f in ipairs(fill) do f.item.count = f.item.count + f.put end
+    while remaining > 0 do
+        local count = math.min(perSlot, remaining)
+        local item = Inventory.DeepCopy(entry)
+        item.count, item.id = count, tostring(inv.nextId)
+        inv.nextId = inv.nextId + 1
+        inv.items[#inv.items + 1] = item
+        remaining = remaining - count
+    end
+    changed(ply)
+    return true
+end
+
+-- Takes `count` (all by default) of an item out. Returns the item taken (a copy with the count taken), or false and why.
+function Inventory.Remove(ply, id, count)
+    local item, index = Inventory.Find(ply, id)
+    if not item then return false, "no such item" end
+    count = math.max(1, math.min(item.count, math.floor(tonumber(count) or item.count)))
+    local taken = Inventory.DeepCopy(item)
+    taken.count = count
+    if count >= item.count then table.remove(Inventory.Get(ply).items, index) else item.count = item.count - count end
+    changed(ply)
+    return taken
+end
+
+-- Picking up --------------------------------------------------------------------------------------------------------------------------------
+
+-- Why an object cannot be picked up by a player, or nil if it can.
+function Inventory.WhyNot(ply, ent)
+    if not IsValid(ply) then return "nobody asks" end
+    if not IsValid(ent) then return "there is nothing there" end
+    if Inventory.IsDenied(ent) then return "that cannot be picked up" end
+    if ent.CreatedByMap and ent:CreatedByMap() then return "that belongs to the map" end
+    if IsValid(ent:GetOwner()) then return "someone is holding that" end
+    if ply:GetPos():Distance(ent:GetPos()) > Config.pickup_distance then return "that is too far" end
+
+    local phys = ent.GetPhysicsObject and ent:GetPhysicsObject()
+    if phys and IsValid(phys) and phys.IsMotionEnabled and not phys:IsMotionEnabled() then return "that is frozen" end
+
+    if Config.require_owner and ent.CPPIGetOwner then
+        local owner = ent:CPPIGetOwner()
+        if IsValid(owner) and owner ~= ply then return "that is not yours" end
+    end
+    if not Config.allow_constrained and constraint and constraint.HasConstraints and constraint.HasConstraints(ent) then
+        return "that is linked to something"
+    end
+    local allowed, reason = hook.Run("OGPInventory.CanTake", ply, ent)
+    if allowed == false then return reason or "you cannot pick that up" end
+    return nil
+end
+
+-- Picks an object up: it goes in the inventory with all its data, and is removed from the world. Returns the item, or false and why.
+function Inventory.Take(ply, ent)
+    local why = Inventory.WhyNot(ply, ent)
+    if why then return false, why end
+    local handler = Inventory.FindHandler(ent)
+    if not handler then return false, "that cannot be picked up" end
+
+    local data, info = handler.Store(ent, ply)
+    if not data then return false, type(info) == "string" and info or "that cannot be picked up" end
+    info = info or {}
+    local item = Inventory.NewItem(handler, info.class or ent:GetClass(), data, info)
+    local ok, reason = Inventory.Add(ply, item)
+    if not ok then return false, reason end
+    ent:Remove()
+    hook.Run("OGPInventory.Taken", ply, item)
+    return item
+end
+
+-- Giving back ---------------------------------------------------------------------------------------------------------------------------------
+
+local MAX_PLACED = 10
+
+-- Gives `count` of an item back in the world, where the player looks (within reach), each one a little above the last. Returns the
+-- entities, or false and why.
+function Inventory.Place(ply, id, count)
+    local item = Inventory.Find(ply, id)
+    if not item then return false, "no such item" end
+    local handler = Inventory.GetHandler(item.handler)
+    if not handler or not handler.Restore then return false, "that cannot be put in the world" end
+    count = math.max(1, math.min(item.count, MAX_PLACED, math.floor(tonumber(count) or 1)))
+
+    local from = ply:EyePos()
+    local trace = util.TraceLine({ start = from, endpos = from + ply:GetAimVector() * Config.pickup_distance, filter = ply })
+    local target = trace.HitPos
+    local angle = Angle(0, ply:EyeAngles().y, 0)
+
+    local placed = {}
+    for i = 1, count do
+        local ent = handler.Restore(item, ply, target + Vector(0, 0, (i - 1) * 24), angle)
+        if not IsValid(ent) then break end
+        if ent.OBBMins then ent:SetPos(target + Vector(0, 0, (i - 1) * 24 - ent:OBBMins().z)) end
+        if ent.CPPISetOwner then ent:CPPISetOwner(ply) end
+        local phys = ent.GetPhysicsObject and ent:GetPhysicsObject()
+        if phys and IsValid(phys) then phys:Wake() end
+        placed[#placed + 1] = ent
+    end
+    if #placed == 0 then return false, "that could not be put in the world" end
+    Inventory.Remove(ply, id, #placed)
+    return placed
+end
+
+-- Does an action of an item ("place", or one its handler declares). Returns true, or false and why.
+function Inventory.Use(ply, id, actionId, count)
+    local item = Inventory.Find(ply, id)
+    if not item then return false, "no such item" end
+    if actionId == "place" then
+        local placed, why = Inventory.Place(ply, id, count)
+        return placed ~= false, why
+    end
+    local handler = Inventory.GetHandler(item.handler)
+    local action = handler and handler.actions and handler.actions[actionId]
+    if not action then return false, "that cannot be done" end
+
+    local copy = Inventory.DeepCopy(item)
+    if action.CanRun then
+        local ok, why = action.CanRun(ply, copy)
+        if not ok then return false, why or "that cannot be done now" end
+    end
+    count = math.max(1, math.min(item.count, math.floor(tonumber(count) or 1)))
+    local used, why = action.Run(ply, copy, count)
+    if not used then return false, why or "that did not work" end
+    used = used == true and 1 or math.max(0, math.floor(used))
+    if used > 0 then Inventory.Remove(ply, id, math.min(used, item.count)) end
+    return true
+end
+
+-- What the player carries in the game ---------------------------------------------------------------------------------------------------------
+
+-- The ammunition of the game (the reserve) goes in the inventory. Returns true, or false and why.
+function Inventory.UnequipAmmo(ply, name, count)
+    local have = ply:GetAmmoCount(name)
+    if have <= 0 then return false, "you carry none of that" end
+    count = math.max(1, math.min(have, math.floor(tonumber(count) or have)))
+    local ok, why = Inventory.Add(ply, Inventory.Ammo.NewItem(name, count))
+    if not ok then return false, why end
+    ply:RemoveAmmo(count, name)
+    return true
+end
+
+-- The weapon held (by class) goes in the inventory with what is in its clips. Returns true, or false and why.
+function Inventory.StoreWeapon(ply, class)
+    local weapon = ply:GetWeapon(class)
+    if not IsValid(weapon) then return false, "you do not carry that" end
+    local handler = Inventory.GetHandler("ogp_inventory.weapon")
+    local data, info = handler.Store(weapon, ply)
+    local ok, why = Inventory.Add(ply, Inventory.NewItem(handler, class, data, info))
+    if not ok then return false, why end
+    ply:StripWeapon(class)
+    return true
+end
+
+-- The game's way in: no more picking weapons up by walking over them --------------------------------------------------------------------
+
+-- A weapon on the floor is not picked up by touching it any more: the pickup key puts it in the inventory. Weapons given by code (the spawn
+-- menu, a job's loadout, the inventory itself) still arrive: the game's Player:Give is marked while it works.
+local meta = FindMetaTable and FindMetaTable("Player")
+if meta and meta.Give and not meta.OGPInventoryGive then
+    local give = meta.Give
+    meta.OGPInventoryGive = give
+    function meta:Give(...)
+        self.OGPGiving = (self.OGPGiving or 0) + 1
+        local results = { pcall(give, self, ...) }
+        self.OGPGiving = self.OGPGiving - 1
+        if not results[1] then error(results[2], 0) end
+        return unpack(results, 2)
+    end
+end
+
+hook.Add("PlayerCanPickupWeapon", "OGPInventory.NoAutoPickup", function(ply, weapon)
+    if (ply.OGPGiving or 0) > 0 then return end
+    return false
+end)
+
+-- Keeping it ----------------------------------------------------------------------------------------------------------------------------------------
+
+hook.Add("PlayerDisconnected", "OGPInventory", function(ply)
+    if scheduled[ply] then save(ply) end
+    inventories[ply], scheduled[ply] = nil, nil
+end)
+
+-- Writes every inventory now (the server is stopping, or a test).
+function Inventory.SaveAll()
+    for ply in pairs(inventories) do save(ply) end
+end
+
+hook.Add("ShutDown", "OGPInventory", function() Inventory.SaveAll() end)
