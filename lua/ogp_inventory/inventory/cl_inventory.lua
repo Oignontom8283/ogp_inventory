@@ -13,10 +13,12 @@
 --     state.limits      { slots, weight, stack, item_weight, categories = { id = n } }   (0: no limit)
 --     state.usage       { slots, weight, categories = { id = n } }
 --     state.ammo        the ammunition carried in the game: { { name, count, model }, ... }
+--     state.container   the chest that is open, or nil: { id, name, cells, items = { same as state.items } }
 --     state.weapons     the weapons carried, read from the game on this client (the slot and the name of a weapon are only right here: DarkRP
 --                       defines them on the client): { { class, name, model, slot, slotPos }, ... }
 --   OGP.Inventory.Client.Move(from, to, count)   .Sort()   .UseSlot(slot, action, count)   .UnequipAmmo(name, count, slot)
 --   OGP.Inventory.Client.StoreWeapon(class, slot)   .Take(ent)   .Ask()
+--   OGP.Inventory.Client.MoveBetween(fromSide, from, toSide, to, count)    a side is "inv" or "ctr" (the chest); .CloseContainer()
 --
 -- The hook "OGPInventory.Updated"(state) runs each time the description changes (a request made, or an answer of the server);
 -- "OGPInventory.Message"(ok, text) when the server says something (a refusal, what was picked up).
@@ -26,7 +28,7 @@ Inventory.Client = Inventory.Client or {}
 local Client = Inventory.Client
 local Grid = Inventory.Grid
 
-local OP_TAKE, OP_USE, OP_AMMO_OUT, OP_WEAPON_OUT, OP_MOVE, OP_SORT = 1, 2, 3, 4, 5, 6
+local OP_TAKE, OP_USE, OP_AMMO_OUT, OP_WEAPON_OUT, OP_MOVE, OP_SORT, OP_CMOVE, OP_CLOSE = 1, 2, 3, 4, 5, 6, 7, 8
 local EXPIRES = 4 -- seconds after which a request that has not been answered stops being shown (the server may have dropped it)
 local MAX_PLACED = 10
 
@@ -71,17 +73,35 @@ local function takeFrom(items, slot, count)
     return item, count
 end
 
-local function addToGrid(view, template, slot)
-    -- joins a stack of the same kind that has room, else takes the cell aimed at or the first free one
-    for _, item in ipairs(view.items) do
-        if item.stack ~= nil and item.stack == template.stack and item.count + template.count <= item.max then
-            item.count = item.count + template.count
-            return
+-- Puts a stack in a list of items as the server does (Inventory.Add): it joins the stacks of the same kind that have room, and the rest
+-- makes new stacks, the first in the cell aimed at if it is free, else in the first free one.
+local function addStack(items, cells, template, slot)
+    local remaining = template.count
+    if template.stack ~= nil then
+        for _, item in ipairs(items) do
+            if remaining <= 0 then break end
+            if item.stack == template.stack and item.count < item.max then
+                local put = math.min(item.max - item.count, remaining)
+                item.count = item.count + put
+                remaining = remaining - put
+            end
         end
     end
-    if not slot or slot < 1 or Grid.At(view.items, slot) then slot = Grid.FirstFree(view.items, view.cells + 1) end
-    template.slot = slot
-    view.items[#view.items + 1] = template
+    local first = true
+    while remaining > 0 do
+        local count = math.min(template.max or remaining, remaining)
+        local stack = deepCopy(template)
+        stack.count = count
+        if not (first and slot and slot >= 1 and slot <= cells and not Grid.At(items, slot)) then slot = Grid.FirstFree(items, cells + 1) end
+        stack.slot = slot
+        items[#items + 1] = stack
+        remaining = remaining - count
+        first, slot = false, nil
+    end
+end
+
+local function addToGrid(view, template, slot)
+    addStack(view.items, view.cells, template, slot)
 end
 
 local function reserveOf(view, name)
@@ -120,6 +140,25 @@ local PREDICT = {}
 
 function PREDICT.move(view, op)
     Grid.Move(view.items, op.from, op.to, op.count, { cells = view.cells, newId = function() return "~" .. op.seq end })
+end
+
+-- A move between the inventory and the chest, or inside the chest.
+function PREDICT.cmove(view, op)
+    local container = view.container
+    local function listOf(side) if side == "ctr" then return container and container.items, container and container.cells end return view.items, view.cells end
+    local src, srcCells = listOf(op.fromSide)
+    local dst, dstCells = listOf(op.toSide)
+    if not src or not dst then return end
+    if op.fromSide == op.toSide then
+        Grid.Move(src, op.from, op.to or op.from, op.count, { cells = srcCells, newId = function() return "~" .. op.seq end })
+        return
+    end
+    local item = Grid.At(src, op.from)
+    if not item then return end
+    local template = deepCopy(item)
+    local _, count = takeFrom(src, op.from, op.count)
+    template.count = count
+    addStack(dst, dstCells, template, op.to)
 end
 
 function PREDICT.sort(view)
@@ -272,6 +311,32 @@ function Client.StoreWeapon(class, slot)
     end)
 end
 
+-- Moves (some of) what is in a cell of one inventory to the other, or inside the chest. `side`: "inv" or "ctr". `to` nil: wherever there is room.
+function Client.MoveBetween(fromSide, from, toSide, to, count)
+    if fromSide == "inv" and toSide == "inv" then return Client.Move(from, to, count) end
+    if not state.container or (fromSide ~= "inv" and fromSide ~= "ctr") or (toSide ~= "inv" and toSide ~= "ctr") then return end
+    if fromSide == toSide and from == to then return end
+    local item = Grid.At(fromSide == "ctr" and state.container.items or state.items, from)
+    local total = item and item.count or 1
+    count = math.min(clampCount(count, total), total)
+    request("cmove", { code = OP_CMOVE, fromSide = fromSide, from = from, toSide = toSide, to = to, count = count }, function()
+        net.WriteBool(fromSide == "ctr")
+        net.WriteUInt(from, 16)
+        net.WriteBool(toSide == "ctr")
+        net.WriteUInt(to or 0, 16)
+        net.WriteUInt(wire(count, total), 16)
+    end)
+end
+
+-- The player is done with the chest (the window was closed): it is gone from the screen at once.
+function Client.CloseContainer()
+    if not server.container then return end
+    server.container = nil
+    request("close", { code = OP_CLOSE })
+    changed()
+    hook.Run("OGPInventory.ContainerClosed")
+end
+
 -- Asks for the description again (the ammunition and the weapons change without the inventory knowing).
 local nextAsk = 0
 function Client.Ask()
@@ -306,6 +371,30 @@ function Client.Receive(received)
     pending = waiting
     changed()
 end
+
+-- The chest that is open (a table), or { closed = true }. It also says the last request dealt with, as the description does.
+function Client.ReceiveContainer(received)
+    if type(received) ~= "table" then return end
+    local wasOpen = server.container ~= nil
+    if received.closed then
+        server.container = nil
+    else
+        server.container = { id = received.id, name = tostring(received.name or "Chest"), cells = tonumber(received.cells) or 0, items = type(received.items) == "table" and received.items or {} }
+        server.ack = math.max(server.ack, tonumber(received.ack) or 0)
+        local waiting = {}
+        for _, op in ipairs(pending) do
+            if op.seq > server.ack then waiting[#waiting + 1] = op end
+        end
+        pending = waiting
+    end
+    changed()
+    if not wasOpen and server.container then hook.Run("OGPInventory.ContainerOpened", server.container) end
+    if wasOpen and not server.container then hook.Run("OGPInventory.ContainerClosed") end
+end
+
+net.Receive("ogp_inv_container", function()
+    Client.ReceiveContainer(util.JSONToTable(readBlob() or ""))
+end)
 
 net.Receive("ogp_inv_state", function()
     Client.Receive(util.JSONToTable(readBlob() or ""))

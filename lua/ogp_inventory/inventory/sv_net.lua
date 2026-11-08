@@ -14,9 +14,12 @@ util.AddNetworkString("ogp_inv_do")     -- client to server: a request
 util.AddNetworkString("ogp_inv_ask")    -- client to server: send the state again
 util.AddNetworkString("ogp_inv_result") -- server to client: a request was refused (or a message)
 
-local OP_TAKE, OP_USE, OP_AMMO_OUT, OP_WEAPON_OUT, OP_MOVE, OP_SORT = 1, 2, 3, 4, 5, 6
+util.AddNetworkString("ogp_inv_container") -- server to client: the chest that is open
+
+local OP_TAKE, OP_USE, OP_AMMO_OUT, OP_WEAPON_OUT, OP_MOVE, OP_SORT, OP_CMOVE, OP_CLOSE = 1, 2, 3, 4, 5, 6, 7, 8
 
 local acks = {} -- player -> the number of the last request dealt with
+function Inventory.Ack(ply) return acks[ply] or 0 end
 
 -- The description -----------------------------------------------------------------------------------------------------------------------------
 
@@ -33,18 +36,37 @@ local function actionsOf(item)
     return list
 end
 
+-- What a handler says about an item for the tooltip: `Describe(item)` returns { description = "...", tags = { "word", { "word", "success" } } }
+-- (the data of the item is on the server only). Nothing is sent for an item that has no such thing.
+local function describe(item, handler)
+    if not handler or type(handler.Describe) ~= "function" then return nil end
+    local ok, info = pcall(handler.Describe, Inventory.DeepCopy(item))
+    if not ok or type(info) ~= "table" then return nil end
+    local tags = {}
+    for _, tag in ipairs(info.tags or {}) do
+        if #tags >= 12 then break end
+        if type(tag) == "table" then tags[#tags + 1] = { tostring(tag[1] or ""), tostring(tag[2] or "default") } else tags[#tags + 1] = tostring(tag) end
+    end
+    return { description = type(info.description) == "string" and string.sub(info.description, 1, 300) or nil, tags = #tags > 0 and tags or nil }
+end
+
+-- What the client is told about an item (never its data).
+function Inventory.Summary(item)
+    local handler = Inventory.GetHandler(item.handler)
+    local max = Limits.StackFor(handler, item.class)
+    return {
+        info = describe(item, handler),
+        id = item.id, slot = item.slot, stack = item.stack, max = max == math.huge and 1e9 or max,
+        name = item.name, model = item.model, class = item.class, category = item.category, count = item.count, weight = item.weight,
+        actions = actionsOf(item), weaponSlot = item.handler == "ogp_inventory.weapon" and item.data.slot or nil,
+        weaponSlotPos = item.handler == "ogp_inventory.weapon" and item.data.slotPos or nil,
+    }
+end
+
 -- What the client is told about the inventory of a player.
 function Inventory.Snapshot(ply)
     local items = {}
-    for _, item in ipairs(Inventory.Items(ply)) do
-        local max = Limits.StackFor(Inventory.GetHandler(item.handler), item.class)
-        items[#items + 1] = {
-            id = item.id, slot = item.slot, stack = item.stack, max = max == math.huge and 1e9 or max,
-            name = item.name, model = item.model, class = item.class, category = item.category, count = item.count, weight = item.weight,
-            actions = actionsOf(item), weaponSlot = item.handler == "ogp_inventory.weapon" and item.data.slot or nil,
-            weaponSlotPos = item.handler == "ogp_inventory.weapon" and item.data.slotPos or nil,
-        }
-    end
+    for _, item in ipairs(Inventory.Items(ply)) do items[#items + 1] = Inventory.Summary(item) end
     local categories = {}
     for _, id in ipairs(Inventory.Categories()) do categories[#categories + 1] = { id = id, name = Inventory.GetCategory(id).name } end
 
@@ -67,6 +89,8 @@ local function writeBlob(text)
         net.WriteString(text)
     end
 end
+
+Inventory.WriteBlob = writeBlob
 
 local function send(ply)
     if not IsValid(ply) then return end
@@ -142,11 +166,21 @@ net.Receive("ogp_inv_do", function(_, ply)
         ok, why = Inventory.Move(ply, from, to, count > 0 and count or nil)
     elseif op == OP_SORT then
         ok, why = Inventory.Sort(ply)
+    elseif op == OP_CMOVE then
+        local fromChest, from, toChest, to, count = net.ReadBool(), net.ReadUInt(16), net.ReadBool(), net.ReadUInt(16), net.ReadUInt(16)
+        if Inventory.Containers then
+            ok, why = Inventory.Containers.Move(ply, fromChest, from, toChest, to > 0 and to or nil, count > 0 and count or nil)
+        else
+            ok, why = false, "there are no chests"
+        end
+    elseif op == OP_CLOSE then
+        if Inventory.Containers then Inventory.Containers.Close(ply) end
     end
     if not ok and why then reply(ply, false, why) end
     acks[ply] = seq
     -- the description is sent at once, with the number of this request: the client sees it settled (or put right)
     send(ply)
+    if Inventory.Containers then Inventory.Containers.SendTo(ply) end
 end)
 
 net.Receive("ogp_inv_ask", function(_, ply)

@@ -2,6 +2,7 @@
 return {
     "cl_display.lua",
     "cl_fit.lua",
+    "cl_info.lua",
     "cl_panel.lua",
     "cl_view.lua",
 }

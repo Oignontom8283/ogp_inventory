@@ -24,7 +24,7 @@ OGP.Inventory = OGP.Inventory or {}
 
 local FOLDER = "ogp_inventory/"
 -- Load order: a module can use the ones above it.
-local MODULES = { "limits", "items", "inventory", "display" }
+local MODULES = { "limits", "items", "inventory", "containers", "display" }
 
 local function loadFile(path)
     local prefix = string.sub(string.match(path, "[^/]+$"), 1, 3)

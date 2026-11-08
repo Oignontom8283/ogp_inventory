@@ -41,6 +41,11 @@ Config.Add("require_owner", true, "A player can only pick up what they own, when
 Config.Add("allow_constrained", false, "Objects that are welded, roped or otherwise linked to another can be picked up",
     { category = "pickup" })
 
+Config.Add("container_distance", 150, "How far from a chest a player can be to open it (and to keep it open)",
+    { category = "containers", min = 10, max = 2000 })
+Config.Add("container_cells", 20, "How many cells the chest that comes with the addon (ogp_chest) has",
+    { category = "containers", min = 1, max = 500, integer = true })
+
 Config.Add("weapon_weight", 3, "Weight of a weapon in the inventory (weapons have no mass in the game)",
     { category = "weights", min = 0, max = 1000 })
 Config.Add("ammo_weight", 0.01, "Weight of one unit of ammunition in the inventory",

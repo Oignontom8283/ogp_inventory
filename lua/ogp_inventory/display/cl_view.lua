@@ -18,8 +18,27 @@ local function build()
         title = "Inventory", width = px(760), height = px(640), minSize = { px(520), px(420) }, maxSize = { px(1280), px(960) },
         layout = "fill", layoutOptions = {},
         build = function(content) panel = ui.Create("InventoryPanel", content) end,
-        OnClose = function() if IsValid(panel) then panel:CancelDrag() end end,
+        OnClose = function()
+            if IsValid(panel) then panel:CancelDrag() end
+            Inventory.Client.CloseContainer() -- closing the window closes the chest
+        end,
     })
+
+    -- With a chest open the window is wide enough for two grids; it takes its size back when the chest is closed.
+    local function widen(on)
+        local rect = window:GetRect()
+        local w = on and px(1240) or px(760)
+        if rect.w == w then return end
+        window:SetLimits({ minW = px(520), minH = px(420), maxW = on and px(1500) or px(1280), maxH = px(960) })
+        window:SetRect({ x = rect.x - math.floor((w - rect.w) / 2), y = rect.y, w = w, h = rect.h })
+    end
+    hook.Add("OGPInventory.ContainerOpened", "OGPInventory.View", function()
+        Display.Open()
+        if window:IsOpen() then widen(true) end
+    end)
+    hook.Add("OGPInventory.ContainerClosed", "OGPInventory.View", function()
+        if window:IsOpen() then widen(false) end
+    end)
 
     -- the panel shows what the client believes, at once: each change redraws it (a closed window is drawn again when it opens)
     hook.Add("OGPInventory.Updated", "OGPInventory.View", function()
@@ -35,6 +54,7 @@ local function build()
         Open = function()
             if Display.IsHidden("inventory") then return end
             window:Open()
+            widen(Inventory.Client.GetState().container ~= nil)
             if IsValid(panel) then panel:Rebuild() end
         end,
         Close = function()

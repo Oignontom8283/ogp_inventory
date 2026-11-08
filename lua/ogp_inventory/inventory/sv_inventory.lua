@@ -106,19 +106,12 @@ function Inventory.Cells(ply)
 end
 
 -- The items with what the grid needs to know about them: how many fit in their slot.
-local function prepared(ply)
-    local items = Inventory.Get(ply).items
-    for _, item in ipairs(items) do
-        item.max = Limits.StackFor(Inventory.GetHandler(item.handler), item.class)
-        if item.max == math.huge then item.max = 1e9 end
-    end
-    return items
-end
+local function prepared(ply) return Inventory.Prepare(Inventory.Get(ply).items) end
 
--- What the inventory uses: { slots, weight, categories = { id = slots } }.
-function Inventory.Usage(ply)
+-- What an inventory (the table with `items`) uses: { slots, weight, categories = { id = slots } }.
+function Inventory.UsageOf(inv)
     local usage = { slots = 0, weight = 0, categories = {} }
-    for _, item in ipairs(Inventory.Get(ply).items) do
+    for _, item in ipairs(inv.items) do
         usage.slots = usage.slots + 1
         usage.weight = usage.weight + item.weight * item.count
         usage.categories[item.category] = (usage.categories[item.category] or 0) + 1
@@ -126,17 +119,44 @@ function Inventory.Usage(ply)
     return usage
 end
 
+function Inventory.Usage(ply) return Inventory.UsageOf(Inventory.Get(ply)) end
+
+-- The items with what the grid needs to know about them (how many fit in their slot), for any list of items.
+function Inventory.Prepare(items)
+    for _, item in ipairs(items) do
+        item.max = Limits.StackFor(Inventory.GetHandler(item.handler), item.class)
+        if item.max == math.huge then item.max = 1e9 end
+    end
+    return items
+end
+
+-- A holder is where items go: the inventory of a player, or of a chest (sv_containers.lua). It says its table `inv` ({ items, nextId }) and
+-- answers for its limits, so adding and removing are the same for both.
+function Inventory.PlayerHolder(ply)
+    return {
+        inv = Inventory.Get(ply),
+        cells = function() return Inventory.Cells(ply) end,
+        slotLimit = function() return Limits.Effective("slots") end,
+        categoryLimit = function(category) return Limits.Effective("category." .. category) end,
+        weightLimit = function() return Limits.Effective("weight") end,
+        itemWeightLimit = function() return Limits.Effective("item_weight") end,
+        changed = function() changed(ply) end,
+    }
+end
+
 -- Adding and removing -----------------------------------------------------------------------------------------------------------------------
 
 -- Puts an item in. It stacks with the same item (same signature) up to the limit of a slot, and takes new slots for the rest. All or nothing:
 -- if a limit (slots, category, weight, weight of the item) does not allow it, nothing changes. Returns true, or false and why.
-function Inventory.Add(ply, entry, preferredSlot)
-    local inv = Inventory.Get(ply)
+function Inventory.Add(ply, entry, preferredSlot) return Inventory.AddTo(Inventory.PlayerHolder(ply), entry, preferredSlot) end
+
+function Inventory.AddTo(holder, entry, preferredSlot)
+    local inv = holder.inv
     if type(entry) ~= "table" or (entry.count or 0) < 1 then return false, "nothing to add" end
 
     local handler = Inventory.GetHandler(entry.handler)
     local stackMax = Limits.StackFor(handler, entry.class)
-    if entry.weight > Limits.Effective("item_weight") then return false, "that is too heavy for the inventory" end
+    if entry.weight > holder.itemWeightLimit() then return false, "that is too heavy for the inventory" end
 
     -- what goes in existing stacks, and what needs new ones
     local remaining, fill = entry.count, {}
@@ -151,13 +171,13 @@ function Inventory.Add(ply, entry, preferredSlot)
     local perSlot = stackMax == math.huge and remaining or stackMax
     local newStacks = remaining > 0 and math.ceil(remaining / perSlot) or 0
 
-    local usage = Inventory.Usage(ply)
-    if usage.slots + newStacks > Limits.Effective("slots") then return false, "the inventory is full" end
+    local usage = Inventory.UsageOf(inv)
+    if usage.slots + newStacks > holder.slotLimit() then return false, "the inventory is full" end
     local category = Inventory.GetCategory(entry.category)
-    if (usage.categories[entry.category] or 0) + newStacks > Limits.Effective("category." .. entry.category) then
+    if (usage.categories[entry.category] or 0) + newStacks > holder.categoryLimit(entry.category) then
         return false, "there is no more room for " .. string.lower(category and category.name or entry.category)
     end
-    if usage.weight + entry.weight * entry.count > Limits.Effective("weight") + 1e-9 then return false, "that is too heavy to carry" end
+    if usage.weight + entry.weight * entry.count > holder.weightLimit() + 1e-9 then return false, "that is too heavy to carry" end
 
     for _, f in ipairs(fill) do f.item.count = f.item.count + f.put end
     while remaining > 0 do
@@ -166,7 +186,7 @@ function Inventory.Add(ply, entry, preferredSlot)
         item.count, item.id = count, tostring(inv.nextId)
         inv.nextId = inv.nextId + 1
         -- in the cell the player aimed at if it is free, else the first free one
-        local cells = Inventory.Cells(ply)
+        local cells = holder.cells()
         if preferredSlot and preferredSlot >= 1 and preferredSlot <= cells and not Inventory.Grid.At(inv.items, preferredSlot) then
             item.slot = preferredSlot
         else
@@ -175,7 +195,7 @@ function Inventory.Add(ply, entry, preferredSlot)
         inv.items[#inv.items + 1] = item
         remaining = remaining - count
     end
-    changed(ply)
+    holder.changed()
     return true
 end
 
@@ -205,14 +225,19 @@ end
 function Inventory.At(ply, slot) return (Inventory.Grid.At(Inventory.Get(ply).items, slot)) end
 
 -- Takes `count` (all by default) of an item out. Returns the item taken (a copy with the count taken), or false and why.
-function Inventory.Remove(ply, id, count)
-    local item, index = Inventory.Find(ply, id)
+function Inventory.Remove(ply, id, count) return Inventory.RemoveFrom(Inventory.PlayerHolder(ply), id, count) end
+
+function Inventory.RemoveFrom(holder, id, count)
+    local item, index
+    for i, candidate in ipairs(holder.inv.items) do
+        if candidate.id == id then item, index = candidate, i break end
+    end
     if not item then return false, "no such item" end
     count = math.max(1, math.min(item.count, math.floor(tonumber(count) or item.count)))
     local taken = Inventory.DeepCopy(item)
     taken.count = count
-    if count >= item.count then table.remove(Inventory.Get(ply).items, index) else item.count = item.count - count end
-    changed(ply)
+    if count >= item.count then table.remove(holder.inv.items, index) else item.count = item.count - count end
+    holder.changed()
     return taken
 end
 

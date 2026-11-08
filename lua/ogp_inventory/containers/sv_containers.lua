@@ -1,0 +1,380 @@
+-- Chests: props that have an inventory of their own. A player opens one with the use key, sees it beside their own inventory, and moves things
+-- from one to the other with the mouse. The server decides everything (distance, who may open it, what may go in); the client asks, as it does
+-- for its own inventory (see inventory/sv_net.lua).
+--
+--   OGP.Inventory.Containers.Register("my_addon.crate", {
+--       match = function(ent) return ent:GetClass() == "my_crate" end,   -- which entities are such a chest
+--       cells = 24,                                                      -- a number, or a function(ent)
+--       name = "Crate",                                                  -- a text, or a function(ent)
+--       categories = { "props", "consumables" },                         -- only these can be put in (nothing: everything)
+--       CanOpen = function(ply, ent) return ent:GetOwner() == ply, "that is not yours" end,   -- optional
+--   })
+--   OGP.Inventory.Containers.Make(ent, { cells = 10, name = "Safe", key = "bank_safe_1" })   -- or make one entity a chest by hand
+--   OGP.Inventory.Containers.Open(ply, ent)  .Close(ply)  .Get(ent)  .Items(ent)  .Find(ent)  .SetLocked(ent, true, owner)
+--
+-- A chest with a `key` (given by Make, or by an addon that keeps its props from one map load to the next: ent.OGPContainerKey) keeps its
+-- items in garrysmod/data/ogp_inventory/containers.json. One without is forgotten with the entity: the hook "OGPInventory.ContainerRemoved"
+-- (ent, items) lets an addon do something with what was in it. "OGPInventory.CanOpenContainer"(ply, ent) returns false (and a reason) to
+-- refuse. The default chest is the entity ogp_chest (spawn menu, admins).
+
+local Inventory = OGP.Inventory
+local Config, Limits = Inventory.Config, Inventory.Limits
+Inventory.Containers = Inventory.Containers or {}
+local Containers = Inventory.Containers
+
+local FORMAT = 1
+local FILE = "ogp_inventory/containers.json"
+local SAVE_DELAY = 2
+
+local defs, order = {}, {}   -- id -> definition, and the ids in the order they were registered
+local stores = setmetatable({}, { __mode = "k" }) -- entity -> its store
+local opened = {}            -- player -> the entity they have open
+local viewers = setmetatable({}, { __mode = "k" }) -- entity -> { player = true }
+local kept, loaded, scheduled = {}, false, false -- what is stored by key
+
+-- Registering -------------------------------------------------------------------------------------------------------------------------------
+
+function Containers.Register(id, def)
+    if type(id) ~= "string" or id == "" then error("OGP.Inventory.Containers.Register: give an id", 2) end
+    if type(def) ~= "table" or type(def.match) ~= "function" then error("OGP.Inventory.Containers.Register('" .. id .. "'): give a 'match' function", 2) end
+    if not defs[id] then order[#order + 1] = id end
+    defs[id] = def
+end
+
+function Containers.Unregister(id)
+    if not defs[id] then return false end
+    defs[id] = nil
+    for i, known in ipairs(order) do
+        if known == id then table.remove(order, i) break end
+    end
+    return true
+end
+
+-- The definition of a chest: that of an entity made a chest by hand, else the first registered one that matches.
+function Containers.Find(ent)
+    if not IsValid(ent) then return nil end
+    if ent.OGPContainer then return ent.OGPContainer end
+    for _, id in ipairs(order) do
+        local ok, matches = pcall(defs[id].match, ent)
+        if ok and matches then return defs[id], id end
+    end
+    return nil
+end
+
+function Containers.Make(ent, opts)
+    if not IsValid(ent) then error("OGP.Inventory.Containers.Make: not an entity", 2) end
+    opts = opts or {}
+    ent.OGPContainer = { match = function() return true end, cells = opts.cells, name = opts.name, categories = opts.categories, CanOpen = opts.CanOpen }
+    if opts.key then ent.OGPContainerKey = tostring(opts.key) end
+    stores[ent] = nil
+    return ent
+end
+
+-- What is kept ---------------------------------------------------------------------------------------------------------------------------------
+
+local function loadKept()
+    if loaded then return end
+    loaded = true
+    local stored = OGP.Files.ReadJSON(FILE, FORMAT)
+    if stored and type(stored.chests) == "table" then kept = stored.chests end
+end
+
+local function saveKept()
+    scheduled = false
+    local chests = {}
+    for key, chest in pairs(kept) do chests[key] = chest end
+    for ent, store in pairs(stores) do
+        if store.key and IsValid(ent) then chests[store.key] = { nextId = store.inv.nextId, items = store.inv.items } end
+    end
+    kept = chests
+    OGP.Files.WriteJSON(FILE, { format = FORMAT, chests = chests })
+end
+
+local function scheduleSave()
+    if scheduled then return end
+    scheduled = true
+    timer.Simple(SAVE_DELAY, function() if scheduled then saveKept() end end)
+end
+
+function Containers.SaveAll() saveKept() end
+
+-- The store of a chest ---------------------------------------------------------------------------------------------------------------------
+
+local function valueOf(v, ent, default)
+    if type(v) == "function" then
+        local ok, result = pcall(v, ent)
+        if ok then return result end
+        return default
+    end
+    if v == nil then return default end
+    return v
+end
+
+local function cleanItems(list)
+    local items = {}
+    for _, item in ipairs(type(list) == "table" and list or {}) do
+        if type(item) == "table" and type(item.id) == "string" and type(item.handler) == "string" and (tonumber(item.count) or 0) >= 1 then
+            item.count = math.floor(item.count)
+            item.data = type(item.data) == "table" and item.data or {}
+            item.weight = tonumber(item.weight) or 0
+            item.category = Inventory.GetCategory(item.category) and item.category or "other"
+            item.sig = item.sig or Inventory.Signature(item.handler, item.class, item.model, item.data)
+            item.stack = Inventory.Hash(item.sig)
+            items[#items + 1] = item
+        end
+    end
+    -- every item in a cell of its own
+    local taken, orphans = {}, {}
+    for _, item in ipairs(items) do
+        local slot = tonumber(item.slot)
+        if slot and slot >= 1 and slot % 1 == 0 and not taken[slot] then item.slot, taken[slot] = slot, true else orphans[#orphans + 1] = item end
+    end
+    for _, item in ipairs(orphans) do item.slot = Inventory.Grid.FirstFree(items, #items + #orphans) or 1 end
+    return items
+end
+
+local function changed(ent)
+    local store = stores[ent]
+    if store and store.key then scheduleSave() end
+    hook.Run("OGPInventory.ContainerChanged", ent)
+    Containers.Broadcast(ent)
+end
+
+-- The store of a chest (made when it is first needed): its items, its cells, its name, and the holder the inventory functions work with.
+function Containers.Get(ent)
+    local store = stores[ent]
+    if store then return store end
+    local def = Containers.Find(ent)
+    if not def then return nil end
+    loadKept()
+    local key = ent.OGPContainerKey and tostring(ent.OGPContainerKey) or nil
+    local stored = key and kept[key]
+    store = {
+        ent = ent, def = def, key = key,
+        inv = { items = stored and cleanItems(stored.items) or {}, nextId = stored and math.max(1, math.floor(tonumber(stored.nextId) or 1)) or 1 },
+    }
+    store.cellCount = math.max(1, math.floor(tonumber(valueOf(def.cells, ent, Config.container_cells)) or Config.container_cells))
+    store.name = tostring(valueOf(def.name, ent, "Chest"))
+    local allowed
+    if type(def.categories) == "table" and #def.categories > 0 then
+        allowed = {}
+        for _, id in ipairs(def.categories) do allowed[id] = true end
+    end
+    store.holder = {
+        inv = store.inv,
+        cells = function() return Inventory.Grid.Cells(store.inv.items, store.cellCount) end,
+        slotLimit = function() return store.cellCount end,
+        categoryLimit = function(category) return (not allowed or allowed[category]) and math.huge or 0 end,
+        weightLimit = function() return math.huge end,
+        itemWeightLimit = function() return Limits.Effective("item_weight") end,
+        changed = function() changed(ent) end,
+    }
+    stores[ent] = store
+    return store
+end
+
+function Containers.Items(ent)
+    local store = Containers.Get(ent)
+    return store and store.inv.items or nil
+end
+
+-- Opening and closing -----------------------------------------------------------------------------------------------------------------------
+
+function Containers.SetLocked(ent, locked, owner)
+    ent.OGPContainerLocked = locked and { owner = owner } or nil
+end
+
+-- Why a player cannot open a chest, or nil if they can.
+function Containers.WhyNot(ply, ent)
+    if not IsValid(ply) then return "nobody asks" end
+    if not IsValid(ent) then return "there is nothing there" end
+    local def = Containers.Find(ent)
+    if not def then return "that is not a chest" end
+    if ply:GetPos():Distance(ent:GetPos()) > Config.container_distance then return "that is too far" end
+    local lock = ent.OGPContainerLocked
+    if lock and lock.owner ~= ply then return "that is locked" end
+    if def.CanOpen then
+        local ok, allowed, reason = pcall(def.CanOpen, ply, ent)
+        if ok and allowed == false then return reason or "you cannot open that" end
+    end
+    local allowed, reason = hook.Run("OGPInventory.CanOpenContainer", ply, ent)
+    if allowed == false then return reason or "you cannot open that" end
+    return nil
+end
+
+-- What the client is told about a chest.
+function Containers.Snapshot(ply, ent)
+    local store = Containers.Get(ent)
+    if not store then return { closed = true } end
+    local items = {}
+    for _, item in ipairs(store.inv.items) do items[#items + 1] = Inventory.Summary(item) end
+    return { id = ent:EntIndex(), name = store.name, cells = store.holder.cells(), items = items, ack = Inventory.Ack(ply) }
+end
+
+local function sendTo(ply, data)
+    if not IsValid(ply) then return end
+    net.Start("ogp_inv_container")
+    Inventory.WriteBlob(util.TableToJSON(data))
+    net.Send(ply)
+end
+
+-- Tells a player about the chest they have open (nothing if none).
+function Containers.SendTo(ply)
+    local ent = opened[ply]
+    if ent then sendTo(ply, Containers.Snapshot(ply, ent)) end
+end
+
+local pending = setmetatable({}, { __mode = "k" })
+
+-- Tells everyone who has the chest open that it changed (once for any number of changes in the same moment).
+function Containers.Broadcast(ent)
+    if pending[ent] then return end
+    pending[ent] = true
+    timer.Simple(0, function()
+        pending[ent] = nil
+        for ply in pairs(viewers[ent] or {}) do
+            if IsValid(ply) and opened[ply] == ent then sendTo(ply, Containers.Snapshot(ply, ent)) end
+        end
+    end)
+end
+
+function Containers.Close(ply)
+    local ent = opened[ply]
+    if not ent then return false end
+    opened[ply] = nil
+    if viewers[ent] then viewers[ent][ply] = nil end
+    sendTo(ply, { closed = true })
+    hook.Run("OGPInventory.ContainerClosed", ply, ent)
+    return true
+end
+
+function Containers.Open(ply, ent)
+    local why = Containers.WhyNot(ply, ent)
+    if why then return false, why end
+    if opened[ply] == ent then
+        sendTo(ply, Containers.Snapshot(ply, ent))
+        return true
+    end
+    if opened[ply] then Containers.Close(ply) end
+    local store = Containers.Get(ent)
+    if not store then return false, "that is not a chest" end
+    opened[ply] = ent
+    viewers[ent] = viewers[ent] or {}
+    viewers[ent][ply] = true
+    sendTo(ply, Containers.Snapshot(ply, ent))
+    hook.Run("OGPInventory.ContainerOpened", ply, ent)
+    return true
+end
+
+function Containers.Opened(ply) return opened[ply] end
+
+-- Moving things --------------------------------------------------------------------------------------------------------------------------------
+
+-- Moves (some of) what is in a cell: inside one inventory (the rules of the grid), or from one inventory to the other (it goes where the
+-- player aimed if that cell is free, else wherever there is room, and every limit of the one that receives it is checked). `fromChest` /
+-- `toChest` say which inventory each side is. Returns true, or false and why.
+function Containers.Move(ply, fromChest, from, toChest, to, count)
+    local ent = opened[ply]
+    if not ent then return false, "you have no chest open" end
+    local why = Containers.WhyNot(ply, ent)
+    if why then
+        Containers.Close(ply)
+        return false, why
+    end
+    local store = Containers.Get(ent)
+    local mine = Inventory.PlayerHolder(ply)
+    local function holderOf(isChest) return isChest and store.holder or mine end
+
+    if fromChest == toChest then
+        local holder = holderOf(fromChest)
+        local inv = holder.inv
+        local ok, reason = Inventory.Grid.Move(Inventory.Prepare(inv.items), from, to or from, count, {
+            cells = holder.cells(),
+            copy = Inventory.DeepCopy,
+            newId = function()
+                inv.nextId = inv.nextId + 1
+                return tostring(inv.nextId - 1)
+            end,
+        })
+        if ok and from ~= (to or from) then holder.changed() end
+        return ok, reason
+    end
+
+    local source, target = holderOf(fromChest), holderOf(toChest)
+    local item = Inventory.Grid.At(source.inv.items, from)
+    if not item then return false, "there is nothing in that cell" end
+    count = math.max(1, math.min(item.count, math.floor(tonumber(count) or item.count)))
+    local entry = Inventory.DeepCopy(item)
+    entry.count = count
+    local ok, reason = Inventory.AddTo(target, entry, to)
+    if not ok then return false, reason end
+    Inventory.RemoveFrom(source, item.id, count)
+    return true
+end
+
+-- The use key opens a chest -------------------------------------------------------------------------------------------------------------
+
+local lastUse = setmetatable({}, { __mode = "k" })
+
+hook.Add("PlayerUse", "OGPInventory.Containers", function(ply, ent)
+    if not Containers.Find(ent) then return end
+    local now = SysTime()
+    if lastUse[ply] and now - lastUse[ply] < 0.5 then return false end -- the game runs this again and again while the key is held
+    lastUse[ply] = now
+    local ok, why = Containers.Open(ply, ent)
+    if not ok then Inventory.Reply(ply, false, why) end
+    return false -- a chest is opened, not carried
+end)
+
+-- A chest that is too far, or gone, or a player who died, is closed.
+function Containers.Check()
+    for ply, ent in pairs(opened) do
+        if not IsValid(ply) then
+            opened[ply] = nil
+        elseif not IsValid(ent) or Containers.WhyNot(ply, ent) or (ply.Alive and not ply:Alive()) then
+            Containers.Close(ply)
+        end
+    end
+end
+
+local nextCheck = 0
+hook.Add("Think", "OGPInventory.ContainerWatch", function()
+    local now = SysTime()
+    if now < nextCheck or next(opened) == nil then return end
+    nextCheck = now + 0.5
+    Containers.Check()
+end)
+
+hook.Add("EntityRemoved", "OGPInventory.Containers", function(ent)
+    local store = stores[ent]
+    if not store then return end
+    for ply in pairs(viewers[ent] or {}) do
+        if IsValid(ply) and opened[ply] == ent then
+            opened[ply] = nil
+            sendTo(ply, { closed = true })
+        end
+    end
+    viewers[ent] = nil
+    if store.key then
+        kept[store.key] = { nextId = store.inv.nextId, items = store.inv.items }
+        scheduleSave()
+    elseif #store.inv.items > 0 then
+        hook.Run("OGPInventory.ContainerRemoved", ent, store.inv.items)
+    end
+    stores[ent] = nil
+end)
+
+hook.Add("PlayerDisconnected", "OGPInventory.Containers", function(ply)
+    Containers.Close(ply)
+    lastUse[ply] = nil
+end)
+
+hook.Add("ShutDown", "OGPInventory.Containers", function() if next(kept) or next(stores) then saveKept() end end)
+
+-- The chest that comes with the addon ---------------------------------------------------------------------------------------------------------------
+
+Containers.Register("ogp_inventory.chest", {
+    match = function(ent) return ent:GetClass() == "ogp_chest" end,
+    cells = function() return Config.container_cells end,
+    name = "Chest",
+})

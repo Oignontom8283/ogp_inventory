@@ -1,0 +1,248 @@
+return function(T, Mock, root, coreRoot)
+    local setupFor = require("setup")
+    local setup, prop = setupFor(Mock, root, coreRoot)
+
+    -- a player with 5 crates in cell 1, a barrel in cell 2, a pistol in cell 3 and 50 pistol rounds in cell 4; a chest of 12 cells near them
+    local function opened(opts)
+        opts = opts or {}
+        local world, server, client, ply, Inv = setup({ ui = true })
+        local handler = Inv.GetHandler("ogp_inventory.prop")
+        Inv.Add(ply, Inv.NewItem(handler, "crate", {}, { model = "models/crate.mdl", count = 5, weight = 1 }))
+        Inv.Add(ply, Inv.NewItem(handler, "barrel", {}, { model = "models/barrel.mdl", count = 1, weight = 1 }))
+        local pistol = server.env.ents.Create("weapon_pistol")
+        pistol:Spawn()
+        Inv.Take(ply, pistol)
+        Inv.Add(ply, Inv.Ammo.NewItem("Pistol", 50))
+        local chest = prop(server.env, { pos = server.env.Vector(60, 0, 0) })
+        Inv.Containers.Make(chest, { cells = 12, name = "Safe", categories = opts.categories, key = opts.key })
+        world:Flush()
+        return world, server, client, ply, Inv, chest, client.env.OGP.Inventory.Client, client.env.OGP.Inventory
+    end
+
+    local function open(world, Inv, ply, chest)
+        local ok, why = Inv.Containers.Open(ply, chest)
+        world:Flush()
+        return ok, why
+    end
+
+    local function layout(items)
+        local sorted = {}
+        for _, it in ipairs(items) do sorted[#sorted + 1] = it end
+        table.sort(sorted, function(a, b) return a.slot < b.slot end)
+        local list = {}
+        for _, it in ipairs(sorted) do list[#list + 1] = it.slot .. ":" .. it.name .. "x" .. it.count end
+        return table.concat(list, " ")
+    end
+
+    -- Opening ---------------------------------------------------------------------------------------------------------------------------
+
+    T.test("a prop made a chest is opened by a player who is near, and the client is told what is in it", function()
+        local world, _, _, ply, Inv, chest, C = opened()
+        T.truthy(Inv.Containers.Find(chest))
+        T.eq(C.GetState().container, nil, "closed at first")
+        local ok = open(world, Inv, ply, chest)
+        T.truthy(ok)
+        local container = C.GetState().container
+        T.truthy(container)
+        T.eq(container.name, "Safe")
+        T.eq(container.cells, 12)
+        T.eq(#container.items, 0)
+        T.eq(Inv.Containers.Opened(ply), chest)
+        T.truthy(Inv.Containers.Close(ply))
+        world:Flush()
+        T.eq(C.GetState().container, nil)
+    end)
+
+    T.test("a chest is refused when it is too far, locked to someone else, or an addon says no; a prop that is not a chest is not one", function()
+        local world, server, _, ply, Inv, chest = opened()
+        chest:SetPos(server.env.Vector(5000, 0, 0))
+        local ok, why = Inv.Containers.Open(ply, chest)
+        T.eq(ok, false)
+        T.eq(why, "that is too far")
+        chest:SetPos(server.env.Vector(60, 0, 0))
+
+        Inv.Containers.SetLocked(chest, true, "someone else")
+        ok, why = Inv.Containers.Open(ply, chest)
+        T.eq(why, "that is locked")
+        Inv.Containers.SetLocked(chest, true, ply)
+        T.truthy((Inv.Containers.Open(ply, chest)), "its owner may")
+        Inv.Containers.Close(ply)
+        Inv.Containers.SetLocked(chest, false)
+
+        server.env.hook.Add("OGPInventory.CanOpenContainer", "t", function() return false, "closed for the night" end)
+        ok, why = Inv.Containers.Open(ply, chest)
+        T.eq(why, "closed for the night")
+        server.env.hook.Remove("OGPInventory.CanOpenContainer", "t")
+
+        local plain = prop(server.env)
+        ok, why = Inv.Containers.Open(ply, plain)
+        T.eq(why, "that is not a chest")
+        T.eq(Inv.Containers.Find(plain), nil)
+
+        -- a registered kind of chest: any entity that matches
+        Inv.Containers.Register("test.barrels", { match = function(ent) return ent:GetModel() == "models/props_c17/oildrum001.mdl" end, cells = 6, name = function() return "Barrel" end })
+        T.truthy(Inv.Containers.Find(plain))
+        T.truthy((Inv.Containers.Open(ply, plain)))
+        T.eq(Inv.Containers.Get(plain).cellCount, 6)
+        T.eq(Inv.Containers.Get(plain).name, "Barrel")
+        T.truthy(Inv.Containers.Unregister("test.barrels"))
+        T.eq(Inv.Containers.Find(plain), nil)
+        world:Flush()
+    end)
+
+    T.test("the use key opens a chest (and does not pick the prop up), once even if the game repeats it", function()
+        local world, server, _, ply, Inv, chest, C = opened()
+        local result = server.env.hook.Run("PlayerUse", ply, chest)
+        T.eq(result, false, "the prop is not carried")
+        world:Flush()
+        T.truthy(C.GetState().container)
+        Inv.Containers.Close(ply)
+        world:Flush()
+        local before = #world.queue
+        server.env.hook.Run("PlayerUse", ply, chest)
+        T.eq(#world.queue, before, "the second use, a moment after, is ignored")
+        T.eq(server.env.hook.Run("PlayerUse", ply, prop(server.env)), nil, "another prop is not touched")
+    end)
+
+    T.test("the window opens by itself, is wide enough for two grids, and gives its size back when the chest closes; closing the window closes the chest", function()
+        local world, _, client, ply, Inv, chest, C = opened()
+        local window = client.env.OGP.UI.Windows.Get("ogp_inventory.window")
+        T.falsy(window:IsOpen())
+        open(world, Inv, ply, chest)
+        T.truthy(window:IsOpen(), "opened with the chest")
+        local wide = window:GetWide()
+        T.truthy(wide >= 1100, "two grids: " .. wide)
+        Inv.Containers.Close(ply)
+        world:Flush()
+        T.truthy(window:GetWide() < wide, "narrow again")
+
+        open(world, Inv, ply, chest)
+        T.truthy(C.GetState().container)
+        window:Close()
+        world:Flush()
+        T.eq(C.GetState().container, nil, "closing the window closes the chest")
+        T.eq(Inv.Containers.Opened(ply), nil, "on the server too")
+    end)
+
+    -- Moving ---------------------------------------------------------------------------------------------------------------------------
+
+    T.test("things go from the inventory to the chest and back at once, and the server agrees", function()
+        local world, _, _, ply, Inv, chest, C = opened()
+        open(world, Inv, ply, chest)
+        C.MoveBetween("inv", 1, "ctr", 5, 5)
+        T.eq(layout(C.GetState().container.items), "5:cratex5", "in the chest already")
+        T.falsy(layout(C.GetState().items):find("1:crate", 1, true), "and gone from the inventory")
+        T.eq(#Inv.Containers.Items(chest), 0, "the server has not heard")
+        world:Flush()
+        T.eq(layout(Inv.Containers.Items(chest)), "5:cratex5")
+        T.eq(Inv.At(ply, 1), nil)
+        T.eq(layout(C.GetState().container.items), "5:cratex5", "the server agrees")
+
+        -- back, half of it, to the cell aimed at
+        C.MoveBetween("ctr", 5, "inv", 9, 3)
+        T.truthy(layout(C.GetState().items):find("9:cratex3", 1, true))
+        T.eq(layout(C.GetState().container.items), "5:cratex2")
+        world:Flush()
+        T.eq(Inv.At(ply, 9).count, 3)
+        T.eq(Inv.Containers.Items(chest)[1].count, 2)
+
+        -- a stack of the same kind joins the one that is there, wherever it is dropped
+        C.MoveBetween("inv", 9, "ctr", 7, 3)
+        world:Flush()
+        T.eq(layout(Inv.Containers.Items(chest)), "5:cratex5", "joined")
+        T.eq(Inv.At(ply, 9), nil)
+    end)
+
+    T.test("inside the chest things move like in the inventory: a cell, a swap", function()
+        local world, _, _, ply, Inv, chest, C = opened()
+        open(world, Inv, ply, chest)
+        C.MoveBetween("inv", 1, "ctr", 1, 5)
+        C.MoveBetween("inv", 2, "ctr", 2, 1)
+        world:Flush()
+        C.MoveBetween("ctr", 1, "ctr", 8, 5)
+        T.eq(layout(C.GetState().container.items), "2:barrelx1 8:cratex5")
+        world:Flush()
+        T.eq(layout(Inv.Containers.Items(chest)), "2:barrelx1 8:cratex5")
+        C.MoveBetween("ctr", 2, "ctr", 8, 1)
+        world:Flush()
+        T.eq(layout(Inv.Containers.Items(chest)), "2:cratex5 8:barrelx1", "swapped")
+    end)
+
+    T.test("a full chest, a kind it does not take, or a move with no chest open is refused, and what the client showed goes back with the reason", function()
+        local world, _, _, ply, Inv, chest, C = opened({ categories = { "ammo" } })
+        T.eq(select(1, Inv.Containers.Move(ply, false, 1, true, 1)), false, "no chest open")
+        open(world, Inv, ply, chest)
+        C.MoveBetween("inv", 1, "ctr", 1, 5) -- crates: not ammunition
+        T.eq(layout(C.GetState().container.items), "1:cratex5", "shown at once")
+        world:Flush()
+        T.eq(#C.GetState().container.items, 0, "and put back")
+        T.truthy(layout(C.GetState().items):find("1:cratex5", 1, true))
+        T.eq(Inv.At(ply, 1).count, 5, "nothing lost on the server")
+
+        C.MoveBetween("inv", 4, "ctr", 1, 50) -- the ammunition: allowed
+        world:Flush()
+        T.eq(layout(Inv.Containers.Items(chest)), "1:Pistol ammunitionx50")
+
+        -- full
+        for slot = 2, 12 do
+            Inv.AddTo(Inv.Containers.Get(chest).holder, Inv.Ammo.NewItem("SMG" .. slot, 1), slot)
+        end
+        T.eq(#Inv.Containers.Items(chest), 12)
+        T.eq(select(1, Inv.AddTo(Inv.Containers.Get(chest).holder, Inv.Ammo.NewItem("Extra", 1))), false, "the chest is full")
+    end)
+
+    T.test("the chest tells everyone who has it open when something else changes it", function()
+        local world, _, _, ply, Inv, chest, C = opened()
+        open(world, Inv, ply, chest)
+        Inv.AddTo(Inv.Containers.Get(chest).holder, Inv.NewItem(Inv.GetHandler("ogp_inventory.prop"), "brick", {}, { model = "models/brick.mdl", count = 3, weight = 1 }), 4)
+        world:Flush()
+        T.eq(layout(C.GetState().container.items), "4:brickx3", "an addon put something in")
+    end)
+
+    T.test("a chest that is too far, a player who died, a chest that is removed: it is closed", function()
+        local world, server, _, ply, Inv, chest, C = opened()
+        open(world, Inv, ply, chest)
+        ply.pos = server.env.Vector(4000, 0, 0)
+        Inv.Containers.Check()
+        world:Flush()
+        T.eq(C.GetState().container, nil, "too far")
+        T.eq(Inv.Containers.Opened(ply), nil)
+        ply.pos = server.env.Vector(0, 0, 0)
+
+        open(world, Inv, ply, chest)
+        T.truthy(C.GetState().container)
+        local lost
+        server.env.hook.Add("OGPInventory.ContainerRemoved", "t", function(_, items) lost = #items end)
+        Inv.AddTo(Inv.Containers.Get(chest).holder, Inv.NewItem(Inv.GetHandler("ogp_inventory.prop"), "brick", {}, { model = "models/brick.mdl", count = 3, weight = 1 }))
+        chest:Remove()
+        server.env.hook.Run("EntityRemoved", chest)
+        world:Flush()
+        T.eq(C.GetState().container, nil, "removed")
+        T.eq(lost, 1, "an addon is told what was in it")
+    end)
+
+    T.test("a chest with a key keeps what is in it for the next time", function()
+        local world, server, _, ply, Inv, chest = opened({ key = "bank_1" })
+        open(world, Inv, ply, chest)
+        Inv.Containers.Move(ply, false, 1, true, 3, 5)
+        Inv.Containers.SaveAll()
+        local again = prop(server.env, { pos = server.env.Vector(60, 0, 0) })
+        Inv.Containers.Make(again, { cells = 12, name = "Safe", key = "bank_1" })
+        T.eq(layout(Inv.Containers.Items(again)), "3:cratex5", "the same chest again")
+        local other = prop(server.env, { pos = server.env.Vector(60, 0, 0) })
+        Inv.Containers.Make(other, { cells = 12, name = "Safe", key = "bank_2" })
+        T.eq(#Inv.Containers.Items(other), 0, "another key, another chest")
+    end)
+
+    T.test("a request that is not about the chest cannot be made: no chest open, a cell that is not one, a count of nothing", function()
+        local world, _, _, ply, Inv, chest = opened()
+        T.eq(select(1, Inv.Containers.Move(ply, false, 1, true, 1)), false)
+        open(world, Inv, ply, chest)
+        T.eq(select(1, Inv.Containers.Move(ply, false, 99, true, 1)), false, "nothing in that cell")
+        T.eq(select(1, Inv.Containers.Move(ply, true, 1, false, 1)), false, "the chest is empty")
+        T.eq(select(1, Inv.Containers.Move(ply, false, 1, true, 500, 1)), true, "a cell far away: it goes where there is room")
+        world:Flush()
+        T.eq(Inv.At(ply, 1).count, 4)
+        T.eq(#Inv.Containers.Items(chest), 1)
+    end)
+end

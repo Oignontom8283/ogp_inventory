@@ -79,11 +79,27 @@ return function(T, Mock, root, coreRoot)
         return true
     end
 
+    -- The tooltip after a moment: whether it is up, and every text in it.
+    local function tooltip(world, client)
+        world.time = world.time + 1
+        client.env.hook.Run("Think")
+        client.env._vguiFlush()
+        local tip = client.env.OGP.UI.Tooltips.Panel()
+        local texts = {}
+        if not (tip and tip:IsVisible()) then return false, texts end
+        local function walk(panel)
+            for _, child in ipairs(panel:GetChildren()) do
+                if (child.ComponentName == "Paragraph" or child.ComponentName == "Tag") and child:GetText() ~= "" then texts[#texts + 1] = child:GetText() end
+                walk(child)
+            end
+        end
+        walk(tip)
+        return true, texts, tip
+    end
+
     local function tilesOf(panel)
         local list = {}
-        for _, e in ipairs(panel._entries) do
-            if e.kind == "tile" then list[#list + 1] = e.weapon.class end
-        end
+        for _, weapon in ipairs(panel._rects.weapons) do list[#list + 1] = weapon.class end
         return table.concat(list, ",")
     end
 
@@ -140,8 +156,8 @@ return function(T, Mock, root, coreRoot)
         end
         local whole = { x = 0, y = 0, w = w, h = h }
 
-        local boxes = { r.grid, r.shelf }
-        if r.ammo then boxes[#boxes + 1] = r.ammo; boxes[#boxes + 1] = r.detail end
+        local boxes = { r.grid, r.shelf, r.ammo }
+        if r.ctr then boxes[#boxes + 1] = r.ctr.grid end
         for i, box in ipairs(boxes) do
             within(box, whole, "box " .. i)
             for j = i + 1, #boxes do apart(boxes[i], boxes[j], "boxes " .. i .. " and " .. j) end
@@ -304,39 +320,39 @@ return function(T, Mock, root, coreRoot)
 
     -- The shelf ---------------------------------------------------------------------------------------------------------------------------------
 
-    T.test("the weapons are cards in rows that fill the width: one row for a few, more for many, never more than a third of the window, then they scroll by rows", function()
+    T.test("the weapons are a column of cards that fills the width of the left column, as many as there are, and it scrolls by cards", function()
         local _, _, client, _, _, panel, C = opened()
         panel:SetSize(900, 600)
         crowded(C, { items = 5, weapons = 3, ammo = 1 })
         panel:Rebuild()
-        local thin = panel._rects.shelf.h
-        T.truthy(thin <= 70, "thin for three weapons: " .. thin)
-        T.eq(panel._rects.weaponRows, 1)
-
-        crowded(C, { items = 5, weapons = 24, ammo = 1 })
-        panel:Rebuild()
-        T.truthy(panel._rects.shelf.h > thin, "taller for more")
+        local r = panel._rects
+        T.eq(r.weaponRows, 3)
+        T.truthy(r.shelf.x + r.shelf.w <= r.grid.x, "the column is left of the grid")
+        T.truthy(r.shelf.w <= 900 * 0.4)
+        local previous
+        for _, e in ipairs(panel._entries) do
+            if e.kind == "tile" then
+                T.eq(e.rect.w, r.cardW, "all cards are as wide")
+                T.truthy(e.rect.x >= r.shelf.x and e.rect.x + e.rect.w <= r.shelf.x + r.shelf.w, "a card is inside the column")
+                T.truthy(e.rect.y >= r.shelf.y and e.rect.y + e.rect.h <= r.shelf.y + r.shelf.h, "and inside its height")
+                if previous then T.truthy(e.rect.y > previous.rect.y, "one under the other") end
+                previous = e
+            end
+        end
 
         crowded(C, { items = 5, weapons = 400, ammo = 1 })
         panel:Rebuild()
-        local r = panel._rects
-        T.truthy(r.shelf.h <= 600 * 0.34 + 1, "never more than a third of the window: " .. r.shelf.h)
-        T.truthy(r.weaponRows > r.shelfLines, "more rows than can be seen")
-        for _, e in ipairs(panel._entries) do
-            if e.kind == "tile" then
-                T.truthy(e.rect.y >= r.shelf.y and e.rect.y + e.rect.h <= r.shelf.y + r.shelf.h, "a card is wholly inside the strip")
-                T.eq(e.rect.w, r.cardW, "all cards are as wide")
-            end
-        end
+        r = panel._rects
+        T.truthy(r.weaponRows > r.shelfLines, "more cards than can be seen: " .. r.weaponRows .. " > " .. r.shelfLines)
         local first = entryOf(panel, "tile").weapon.class
         local x, y = center(r.shelf)
         hover(client, panel, x, y)
         panel:OnMouseWheeled(-1)
-        T.eq(panel._scroll.shelf, 1, "the wheel over the strip scrolls the strip")
+        T.eq(panel._scroll.shelf, 1, "the wheel over the weapons scrolls them")
         T.eq(panel._scroll.grid, 0, "and not the grid")
         T.truthy(entryOf(panel, "tile").weapon.class ~= first, "other weapons are seen")
         for _ = 1, 1000 do panel:OnMouseWheeled(-1) end
-        T.truthy(panel._scroll.shelf <= r.weaponRows - r.shelfLines, "not past the last row")
+        T.truthy(panel._scroll.shelf <= r.weaponRows - r.shelfLines, "not past the last card")
         for _ = 1, 1000 do panel:OnMouseWheeled(1) end
         T.eq(panel._scroll.shelf, 0, "nor above the first")
     end)
@@ -352,7 +368,7 @@ return function(T, Mock, root, coreRoot)
         })
         panel:Rebuild()
         T.eq(tilesOf(panel), "a,b,c,d", "the weapons of a key in the order of the game, the keys in order")
-        T.eq(panel._rects.weaponRows, 1, "a few weapons share a row")
+        T.eq(panel._rects.weaponRows, 4, "a card for each")
         client:ClearDrawn()
         panel:PaintOver(panel:GetSize())
         local keys = {}
@@ -565,24 +581,81 @@ return function(T, Mock, root, coreRoot)
         T.eq(Inv.At(ply, 1).name, "barrel", "sorted: by category, then by name")
     end)
 
-    T.test("nothing is selected in an inventory, and the details are those of what the mouse is over", function()
-        local _, _, client, _, _, panel = opened()
+    T.test("nothing is selected, and what the mouse is over is told by a tooltip that goes when the mouse goes", function()
+        local world, _, client, _, _, panel = opened()
         local env = client.env
+        local UI = env.OGP.UI
         T.eq(panel.GetSelected, nil, "there is no selection")
         local cx, cy = center(panel:_CellRect(1))
-        hover(client, panel, cx, cy)
-        panel:OnMousePressed(env.MOUSE_LEFT)
-        panel:OnMouseReleased(env.MOUSE_LEFT)
         local ex, ey = center(panel:_CellRect(25))
         hover(client, panel, ex, ey)
-        client:ClearDrawn()
-        panel:PaintOver(panel:GetSize())
-        T.falsy(table.concat(client:DrawnText(), "|"):find("5 in the cell", 1, true), "the mouse is on an empty cell: no details of the crates")
+        T.falsy((tooltip(world, client)), "an empty cell tells nothing")
         hover(client, panel, cx, cy)
-        client:ClearDrawn()
-        panel:PaintOver(panel:GetSize())
-        T.contains(table.concat(client:DrawnText(), "|"), "5 in the cell")
-        T.contains(table.concat(client:DrawnText(), "|"), "crate")
+        local shown, texts = tooltip(world, client)
+        T.truthy(shown, "the crates tell about themselves")
+        local joined = table.concat(texts, "|")
+        T.contains(joined, "crate")
+        T.contains(joined, "Stack 5/64")
+        panel:OnCursorExited()
+        T.falsy((tooltip(world, client)), "it goes with the mouse")
+
+        -- a press and a drag take it away
+        hover(client, panel, cx, cy)
+        T.truthy((tooltip(world, client)))
+        panel:OnMousePressed(env.MOUSE_LEFT)
+        hover(client, panel, cx + 60, cy + 60)
+        T.falsy((tooltip(world, client)), "no tooltip while something is carried")
+        panel:CancelDrag()
+    end)
+
+    T.test("any addon adds to what the tooltip says: the first sets the title and the description, the tags of all are put together", function()
+        local world, _, client, _, _, panel = opened()
+        local Info = client.env.OGP.Inventory.Info
+        local cx, cy = center(panel:_CellRect(1))
+        Info.Add("a", function(subject, info)
+            if subject.class ~= "crate" then return end
+            info:SetTitle("Fine crate")
+            info:SetDescription("First description")
+            info:AddTag("Heavy", "warning")
+            info:AddTag("Wooden")
+        end)
+        Info.Add("b", function(subject, info)
+            if subject.class ~= "crate" then return end
+            info:SetTitle("Other title")
+            info:SetDescription("Second description")
+            info:AddTag("Wooden")
+            info:AddTag("Flammable", "danger")
+            info:AddExtra(function(content) client.env.OGP.UI.Create("Progress", content, { Value = 0.3 }) end)
+        end)
+        hover(client, panel, cx, cy)
+        local shown, texts, tip = tooltip(world, client)
+        local joined = "|" .. table.concat(texts, "|") .. "|"
+        T.truthy(shown)
+        T.contains(joined, "|Fine crate|")
+        T.falsy(joined:find("Other title", 1, true), "the first title wins")
+        T.contains(joined, "First description")
+        T.falsy(joined:find("Second description", 1, true))
+        T.contains(joined, "|Heavy|")
+        T.contains(joined, "|Flammable|")
+        T.contains(joined, "|Stack 5/64|", "and the tags of the addon itself")
+        local woods = select(2, joined:gsub("|Wooden|", "|"))
+        T.eq(woods, 1, "the same tag once")
+        local progress = false
+        for _, child in ipairs(tip:GetChildren()) do if child.ComponentName == "Progress" then progress = true end end
+        T.truthy(progress, "any component can be added")
+
+        -- an addon that fails does not break the tooltip; one that is taken away is gone
+        Info.Add("broken", function() error("kaboom") end)
+        panel:OnCursorExited()
+        hover(client, panel, cx, cy)
+        T.truthy((tooltip(world, client)))
+        Info.Remove("a")
+        Info.Remove("b")
+        Info.Remove("broken")
+        panel:OnCursorExited()
+        hover(client, panel, cx, cy)
+        local _, after = tooltip(world, client)
+        T.contains("|" .. table.concat(after, "|") .. "|", "|crate|")
     end)
 
     T.test("the right button opens the actions of an item, and of a weapon of the shelf", function()
@@ -610,27 +683,31 @@ return function(T, Mock, root, coreRoot)
         T.eq(#C.GetState().weapons, 0, "put away")
     end)
 
-    T.test("the details of a long name are cut to the box, and say what a weapon or a kind of ammunition is", function()
-        local _, _, client, _, _, panel, C = opened()
+    T.test("the tooltip of a long name, of a weapon and of a kind of ammunition stays on the screen and says what it is", function()
+        local world, _, client, _, _, panel, C = opened()
         panel:SetSize(640, 440)
         crowded(C)
         panel:Rebuild()
         local cell = entryOf(panel, "cell", function(e) return e.item.name:find("extraordinarily", 1, true) end)
         local x, y = center(cell.rect)
         hover(client, panel, x, y)
-        assertFits(client, panel, "details of a long name")
+        local shown, _, tip = tooltip(world, client)
+        T.truthy(shown)
+        local w, h = tip:GetSize()
+        local tx, ty = tip:GetPos()
+        T.truthy(w <= 330 and tx >= 0 and ty >= 0 and tx + w <= client.env.ScrW() and ty + h <= client.env.ScrH(), "inside the screen and not wider than a tooltip: " .. w .. "x" .. h)
+        assertFits(client, panel, "a long name")
+
         local tile = entryOf(panel, "tile")
-        local tx, ty = center(tile.rect)
-        hover(client, panel, tx, ty)
-        client:ClearDrawn()
-        panel:PaintOver(panel:GetSize())
-        T.contains(table.concat(client:DrawnText(), "|"), "Key ")
+        local tx2, ty2 = center(tile.rect)
+        hover(client, panel, tx2, ty2)
+        local _, texts = tooltip(world, client)
+        T.contains("|" .. table.concat(texts, "|") .. "|", "|Key ")
         local row = entryOf(panel, "ammo")
         local ax, ay = center(row.rect)
         hover(client, panel, ax, ay)
-        client:ClearDrawn()
-        panel:PaintOver(panel:GetSize())
-        T.contains(table.concat(client:DrawnText(), "|"), "carried")
+        _, texts = tooltip(world, client)
+        T.contains(table.concat(texts, "|"), "carried")
     end)
 
     T.test("the wheel scrolls the grid when the mouse is over it, the ammunition list when it is over that, and stops at the ends", function()
@@ -1010,5 +1087,170 @@ return function(T, Mock, root, coreRoot)
                 end
             end
         end
+    end)
+    -- A chest ------------------------------------------------------------------------------------------------------------------------------
+
+    -- the usual player, and a chest of 12 cells they have open, with a brick in cell 2
+    local function withChest()
+        local world, server, client, ply, Inv, panel, C = opened()
+        local chest = prop(server.env, { pos = server.env.Vector(60, 0, 0) })
+        Inv.Containers.Make(chest, { cells = 12, name = "Safe" })
+        Inv.AddTo(Inv.Containers.Get(chest).holder, Inv.NewItem(Inv.GetHandler("ogp_inventory.prop"), "brick", {}, { model = "models/brick.mdl", count = 8, weight = 1 }), 2)
+        Inv.Containers.Open(ply, chest)
+        world:Flush()
+        panel:Rebuild()
+        return world, server, client, ply, Inv, panel, C, chest
+    end
+
+    T.test("a chest that is open is a second grid beside the first, with the same cells, a title over each, and nothing sticks out", function()
+        local _, _, client, _, _, panel, C = withChest()
+        panel:SetSize(1240, 640)
+        panel:Rebuild()
+        local r = panel._rects
+        T.truthy(r.ctr, "a second grid")
+        T.eq(r.ctr.cell, r.cell, "the same cells")
+        T.truthy(r.grid.x + r.grid.w <= r.ctr.grid.x, "beside, not over")
+        T.truthy(r.invCaption and r.ctrCaption)
+        client:ClearDrawn()
+        panel:PaintOver(panel:GetSize())
+        local texts = {}
+        for _, box in ipairs(client:TextBoxes()) do texts[box.text] = true end
+        T.truthy(texts["Safe"] and texts["Inventory"], "titles")
+        local kinds = {}
+        for _, leaf in ipairs(panel:LeafRects()) do kinds[leaf.kind] = true end
+        T.truthy(kinds.ccell and kinds.cempty, "the chest has its items and its empty cells")
+
+        for _, size in ipairs({ { 520, 420 }, { 640, 440 }, { 900, 600 }, { 1240, 640 }, { 1500, 960 } }) do
+            panel:SetSize(size[1], size[2])
+            assertFits(client, panel, "chest at " .. size[1] .. "x" .. size[2])
+        end
+        crowded(C, { cells = 200, items = 60, weapons = 100, ammo = 20 })
+        C.ReceiveContainer({ id = 1, name = "A very long name for a chest that nobody would ever write", cells = 300, items = {
+            { id = "c1", slot = 1, stack = "x", max = 64, class = "x", category = "props", name = "An extraordinarily long name of an object that no cell could hold", model = "", count = 123456789, weight = 1, actions = {} },
+        }, ack = 0 })
+        for _, size in ipairs({ { 520, 420 }, { 900, 600 }, { 1240, 640 }, { 1500, 960 } }) do
+            panel:SetSize(size[1], size[2])
+            assertFits(client, panel, "a crowded chest at " .. size[1] .. "x" .. size[2])
+        end
+    end)
+
+    T.test("with the font of every theme a chest does not stick out either", function()
+        local _, _, client, _, _, panel = withChest()
+        local UI = client.env.OGP.UI
+        for _, theme in ipairs(UI.Themes.List(true)) do
+            UI.Theme.SetActive(theme.id)
+            for _, size in ipairs({ { 640, 440 }, { 1240, 640 } }) do
+                panel:SetSize(size[1], size[2])
+                assertFits(client, panel, theme.id .. " chest at " .. size[1])
+            end
+        end
+    end)
+
+    T.test("a stack is dragged from the inventory into the chest, from the chest back, and inside the chest, at once", function()
+        local world, _, client, ply, Inv, panel, C, chest = withChest()
+        local env = client.env
+        panel:SetSize(1240, 640)
+        panel:Rebuild()
+        drag(client, panel, env, panel:_CellRect(1), panel:_CtrRect(6))
+        T.truthy(layout(C.GetState().container):find("6:cratex5", 1, true), "in the chest at once")
+        world:Flush()
+        local names = {}
+        for _, it in ipairs(Inv.Containers.Items(chest)) do names[it.name] = it end
+        T.eq(names.crate and names.crate.count, 5, "and the server agrees")
+        T.eq(Inv.At(ply, 1), nil)
+
+        panel:Rebuild()
+        local crate = entryOf(panel, "ccell", function(e) return e.item.name == "crate" end)
+        drag(client, panel, env, crate.rect, panel:_CellRect(11), env.MOUSE_RIGHT)
+        T.truthy(layout(C.GetState()):find("11:cratex3", 1, true), "half back in the inventory")
+        world:Flush()
+        T.eq(Inv.At(ply, 11).count, 3)
+
+        panel:Rebuild()
+        local brick = entryOf(panel, "ccell", function(e) return e.item.name == "brick" end)
+        drag(client, panel, env, brick.rect, panel:_CtrRect(10))
+        world:Flush()
+        local at = {}
+        for _, it in ipairs(Inv.Containers.Items(chest)) do at[it.name] = it.slot end
+        T.eq(at.brick, 10, "moved inside the chest")
+    end)
+
+    T.test("a double click sends a stack to the other inventory, a weapon or ammunition is still equipped, and the right button offers to take", function()
+        local world, _, client, ply, Inv, panel, C, chest = withChest()
+        local env = client.env
+        panel:SetSize(1240, 640)
+        panel:Rebuild()
+        local x, y = center(panel:_CellRect(1))
+        hover(client, panel, x, y)
+        for _ = 1, 2 do
+            panel:OnMousePressed(env.MOUSE_LEFT)
+            panel:OnMouseReleased(env.MOUSE_LEFT)
+        end
+        world:Flush()
+        T.eq(Inv.At(ply, 1), nil, "the crates went to the chest")
+        local names = {}
+        for _, it in ipairs(Inv.Containers.Items(chest)) do names[it.name] = it.count end
+        T.eq(names.crate, 5)
+
+        local px, py = center(panel:_CellRect(3))
+        hover(client, panel, px, py)
+        for _ = 1, 2 do
+            panel:OnMousePressed(env.MOUSE_LEFT)
+            panel:OnMouseReleased(env.MOUSE_LEFT)
+        end
+        T.eq(C.GetState().weapons[1].class, "weapon_pistol", "a weapon is equipped, not put in the chest")
+
+        panel:Rebuild()
+        local brick = entryOf(panel, "ccell", function(e) return e.item.name == "brick" end)
+        local bx, by = center(brick.rect)
+        hover(client, panel, bx, by)
+        panel:OnMousePressed(env.MOUSE_RIGHT)
+        panel:OnMouseReleased(env.MOUSE_RIGHT)
+        local labels = {}
+        for _, o in ipairs(client.lastMenu.options) do labels[#labels + 1] = o.text end
+        T.eq(table.concat(labels, ","), "Take,Take half,Take one")
+        client.lastMenu.options[3]:Click()
+        world:Flush()
+        local total = 0
+        for _, it in ipairs(Inv.Items(ply)) do
+            if it.name == "brick" then total = total + it.count end
+        end
+        T.eq(total, 1, "one brick taken")
+
+        -- a prop of the inventory has "Put in the chest" in its menu
+        local cx, cy = center(panel:_CellRect(2))
+        hover(client, panel, cx, cy)
+        panel:OnMousePressed(env.MOUSE_RIGHT)
+        panel:OnMouseReleased(env.MOUSE_RIGHT)
+        labels = {}
+        for _, o in ipairs(client.lastMenu.options) do labels[#labels + 1] = o.text end
+        T.truthy(table.concat(labels, ","):find("Put in the chest", 1, true))
+    end)
+
+    T.test("the cell a drop would land in has its corners lit, and the tooltip of an item of the chest tells about it", function()
+        local world, _, client, _, _, panel = withChest()
+        local env = client.env
+        panel:SetSize(1240, 640)
+        panel:Rebuild()
+        local fx, fy = center(panel:_CellRect(1))
+        hover(client, panel, fx, fy)
+        panel:OnMousePressed(env.MOUSE_LEFT)
+        hover(client, panel, fx + 40, fy + 40)
+        local tx, ty = center(panel:_CtrRect(7))
+        hover(client, panel, tx, ty)
+        T.eq(panel._dropCell and panel._dropCell.side, "ctr")
+        T.eq(panel._dropCell and panel._dropCell.slot, 7)
+        hover(client, panel, fx, fy)
+        T.eq(panel._dropCell, nil, "not on the cell it came from")
+        panel:CancelDrag()
+
+        panel:Rebuild()
+        local brick = entryOf(panel, "ccell", function(e) return e.item.name == "brick" end)
+        local bx, by = center(brick.rect)
+        hover(client, panel, bx, by)
+        local shown, texts = tooltip(world, client)
+        T.truthy(shown)
+        T.contains("|" .. table.concat(texts, "|") .. "|", "|brick|")
+        T.contains("|" .. table.concat(texts, "|") .. "|", "|Stack 8/64|")
     end)
 end
