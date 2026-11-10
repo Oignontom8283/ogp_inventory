@@ -143,10 +143,11 @@ return function(T, Mock, root, coreRoot)
     end
 
     -- Everything that is shown stays inside what holds it. The rules of the layout, checked at a size and a theme:
-    --   * every cell, tile and row is inside the panel, and none overlaps another
-    --   * the grid, the shelf, the ammunition and the details do not overlap, and are inside the panel
+    --   * the panels (hot bar, inventory, ammunition, chest) and the strip at the top are inside the panel and do not overlap
+    --   * the title band and the body of a panel are inside it
+    --   * every cell, row and slot is inside the body of its panel, and none overlaps another
     --   * every icon is inside the square of its cell
-    --   * every text drawn lies inside the cell, tile, row or box it belongs to (and so inside the panel)
+    --   * every text drawn lies inside the cell, row, title band or strip it belongs to (and so inside the panel)
     local function assertFits(client, panel, label)
         panel:Rebuild()
         local w, h = panel:GetSize()
@@ -160,28 +161,35 @@ return function(T, Mock, root, coreRoot)
         end
         local whole = { x = 0, y = 0, w = w, h = h }
 
-        local boxes = { r.grid, r.shelf, r.ammo }
-        if r.ctr then boxes[#boxes + 1] = r.ctr.grid end
-        for i, box in ipairs(boxes) do
-            within(box, whole, "box " .. i)
-            for j = i + 1, #boxes do apart(boxes[i], boxes[j], "boxes " .. i .. " and " .. j) end
+        local names = {}
+        for name in pairs(r.panels) do names[#names + 1] = name end
+        table.sort(names)
+        for i, name in ipairs(names) do
+            local p = r.panels[name]
+            within(p, whole, "panel " .. name)
+            within(p.head, p, "the title of " .. name)
+            within(p.body, p, "the body of " .. name)
+            within(p.inner, p.body, "the room in " .. name)
+            for j = i + 1, #names do apart(p, r.panels[names[j]], "panels " .. name .. " and " .. names[j]) end
+            if r.status then apart(p, r.status, "the strip and panel " .. name) end
         end
-        within(r.top, whole, "the top line")
-        within(r.sort, r.top, "the sort button")
-        within(r.usage, r.top, "the usage")
-        apart(r.top, r.shelf, "the top line and the shelf")
-        apart(r.top, r.grid, "the top line and the grid")
+        if r.status then within(r.status, whole, "the strip") end
+        within(r.grid, r.panels.inv.body, "the grid in its panel")
+        if r.ctr then within(r.ctr.grid, r.panels.ctr.body, "the chest grid in its panel") end
+        within(r.shelf, r.panels.hot.body, "the hot bar in its panel")
+        within(r.ammo, r.panels.ammo.body, "the ammunition in its panel")
 
         local leaves = panel:LeafRects()
         local pieces = {}
         for _, leaf in ipairs(leaves) do
             within(leaf.rect, whole, leaf.kind)
-            if leaf.kind == "cell" or leaf.kind == "empty" then within(leaf.rect, r.grid, leaf.kind .. " in the grid") end
-            if leaf.kind == "tile" or leaf.kind == "header" then within(leaf.rect, r.shelf, leaf.kind .. " in the shelf") end
-            if leaf.kind == "ammo" then within(leaf.rect, r.ammo, "an ammunition row in its box") end
-            if leaf.kind == "cell" or leaf.kind == "empty" or leaf.kind == "tile" or leaf.kind == "header" or leaf.kind == "ammo" then pieces[#pieces + 1] = leaf end
+            if leaf.kind == "cell" or leaf.kind == "empty" then within(leaf.rect, r.panels.inv.body, leaf.kind .. " in the inventory") end
+            if leaf.kind == "ccell" or leaf.kind == "cempty" then within(leaf.rect, r.panels.ctr.body, leaf.kind .. " in the chest") end
+            if leaf.kind == "tile" then within(leaf.rect, r.panels.hot.body, "a weapon in the hot bar") end
+            if leaf.kind == "ammo" then within(leaf.rect, r.panels.ammo.body, "an ammunition row in its panel") end
+            if leaf.kind == "cell" or leaf.kind == "empty" or leaf.kind == "ccell" or leaf.kind == "cempty" or leaf.kind == "tile" or leaf.kind == "ammo" then pieces[#pieces + 1] = leaf end
         end
-        -- no two cells, tiles, headers or rows overlap
+        -- no two cells, rows or slots overlap
         for i = 1, #pieces do
             for j = i + 1, #pieces do apart(pieces[i].rect, pieces[j].rect, pieces[i].kind .. " and " .. pieces[j].kind) end
         end
@@ -215,8 +223,7 @@ return function(T, Mock, root, coreRoot)
         local window = client.env.OGP.UI.Windows.Get("ogp_inventory.window")
         T.truthy(window:IsOpen())
         T.truthy(window:GetWide() >= 700, "wide: " .. window:GetWide())
-        T.truthy(panel._rects.columns >= 5 and panel._rects.columns <= 8, "a handful of cells in a row: " .. panel._rects.columns)
-        T.eq(panel._rects.rows * panel._rects.columns, 30, "no ragged last row for 30 cells")
+        T.truthy(panel._rects.columns >= 4 and panel._rects.columns <= 12, "a handful of cells in a row: " .. panel._rects.columns)
         T.truthy(panel._rects.visibleRows >= panel._rects.rows, "all the cells are seen without scrolling")
         T.eq(panel._rects.bar, nil, "so there is no scrollbar")
         local cells = 0
@@ -282,26 +289,35 @@ return function(T, Mock, root, coreRoot)
         T.falsy(string.find(client:Text(), "attempt to", 1, true))
     end)
 
-    T.test("the cells are square, between the smallest and the largest size, a grid with no ragged row and centered, and the models are as big as the cell allows", function()
+    T.test("the cells are square, at a size of their own between the smallest and the largest, from the top left, and the models are as big as the cell allows", function()
         local _, _, _, _, _, panel = opened()
         for _, size in ipairs(SIZES) do
             panel:SetSize(size[1], size[2])
             panel:Rebuild()
             local r = panel._rects
             if size[1] >= 480 then
-                T.truthy(r.cell >= 44 and r.cell <= 92, "a good size at " .. size[1] .. ": " .. r.cell)
+                T.truthy(r.cell >= 44 and r.cell <= 80, "a good size at " .. size[1] .. ": " .. r.cell)
                 local used = r.columns * r.cell + (r.columns - 1) * r.gap
                 T.truthy(used <= r.grid.w, "the grid is inside its room at " .. size[1])
-                T.truthy(r.gridOffset >= 0 and math.abs(r.gridOffset - (r.grid.w - (r.bar and (r.bar.w + r.gap) or 0) - used - r.gridOffset)) <= 1, "and centered at " .. size[1])
-                if size[1] >= 640 then T.eq(30 % r.columns, 0, "no ragged last row at " .. size[1]) end
+                local first = panel:_CellRect(1)
+                T.eq(first.x, r.grid.x, "from the left")
+                T.eq(first.y, r.grid.y, "and from the top")
             end
             for _, e in ipairs(panel._entries) do
                 if e.kind == "cell" and e.icon then
-                    T.truthy(e.icon.w >= e.rect.w * 0.55, "a model that is big enough in its cell at " .. size[1])
+                    T.truthy(e.icon.w >= e.rect.w * 0.5, "a model that is big enough in its cell at " .. size[1])
                     T.eq(e.icon.w, e.icon.h, "and square")
                 end
             end
         end
+        -- the cells keep their size when the window grows: more of them in a row, not bigger ones
+        panel:SetSize(900, 600)
+        panel:Rebuild()
+        local cell, columns = panel._rects.cell, panel._rects.columns
+        panel:SetSize(1400, 600)
+        panel:Rebuild()
+        T.truthy(panel._rects.cell <= panel._rects.cell and math.abs(panel._rects.cell - cell) <= 8, "about the same cells: " .. cell .. " and " .. panel._rects.cell)
+        T.truthy(panel._rects.columns > columns, "more of them in a row")
     end)
 
     T.test("a grid that does not fit gets a scrollbar that follows the scroll, and a grid that fits has none", function()
@@ -324,38 +340,36 @@ return function(T, Mock, root, coreRoot)
 
     -- The shelf ---------------------------------------------------------------------------------------------------------------------------------
 
-    T.test("the weapons are the hotbar: square slots one under the other at the left, a few empty ones after them, and it scrolls by slots", function()
+    T.test("the weapons are the hot bar: rows one under the other in the panel at the left, and it scrolls by rows", function()
         local _, _, client, _, _, panel, C = opened()
         panel:SetSize(900, 600)
         crowded(C, { items = 5, weapons = 3, ammo = 1 })
         panel:Rebuild()
         local r = panel._rects
         T.eq(r.weaponRows, 3)
-        T.truthy(r.shelf.x + r.shelf.w <= r.grid.x, "the hotbar is left of the inventory")
-        T.truthy(r.grid.x + r.grid.w <= r.ammo.x, "and the ammunition right of it")
-        local previous, tiles, empties = nil, 0, 0
+        T.truthy(r.panels.hot.x + r.panels.hot.w <= r.panels.inv.x, "the hot bar is left of the inventory")
+        T.truthy(r.panels.inv.x + r.panels.inv.w <= r.panels.ammo.x, "and the ammunition right of it")
+        local previous, tiles = nil, 0
         for _, e in ipairs(panel._entries) do
-            if e.kind == "tile" or e.kind == "hempty" then
-                T.eq(e.rect.w, e.rect.h, "a slot is square")
-                T.eq(e.rect.w, r.slot, "all the same")
-                T.truthy(e.rect.y + e.rect.h <= r.shelf.y + r.shelf.h, "inside the height")
+            if e.kind == "tile" then
+                T.eq(e.rect.w, r.shelf.w, "a row has the width of the panel")
+                T.eq(e.rect.h, r.row)
                 if previous then T.truthy(e.rect.y > previous.rect.y, "one under the other") end
                 previous = e
-                if e.kind == "tile" then tiles = tiles + 1 else empties = empties + 1 end
+                tiles = tiles + 1
             end
         end
         T.eq(tiles, 3)
-        T.eq(empties, 3, "empty slots up to six, so that it reads as a bar")
 
         crowded(C, { items = 5, weapons = 400, ammo = 1 })
         panel:Rebuild()
         r = panel._rects
-        T.truthy(r.weaponRows > r.shelfLines, "more weapons than slots: " .. r.weaponRows .. " > " .. r.shelfLines)
+        T.truthy(r.weaponRows > r.shelfLines, "more weapons than rows: " .. r.weaponRows .. " > " .. r.shelfLines)
         local first = entryOf(panel, "tile").weapon.class
         local x, y = center(r.shelf)
         hover(client, panel, x, y)
         panel:OnMouseWheeled(-1)
-        T.eq(panel._scroll.shelf, 1, "the wheel over the hotbar scrolls it")
+        T.eq(panel._scroll.shelf, 1, "the wheel over the hot bar scrolls it")
         T.eq(panel._scroll.grid, 0, "and not the inventory")
         T.truthy(entryOf(panel, "tile").weapon.class ~= first, "other weapons are seen")
         for _ = 1, 1000 do panel:OnMouseWheeled(-1) end
@@ -375,12 +389,12 @@ return function(T, Mock, root, coreRoot)
         })
         panel:Rebuild()
         T.eq(tilesOf(panel), "a,b,c,d", "the weapons of a key in the order of the game, the keys in order")
-        T.eq(panel._rects.weaponRows, 4, "a card for each")
+        T.eq(panel._rects.weaponRows, 4, "a row for each")
         client:ClearDrawn()
         panel:PaintOver(panel:GetSize())
         local keys = {}
         for _, box in ipairs(client:TextBoxes()) do keys[box.text] = true end
-        T.truthy(keys["2"] and keys["3"] and keys["9"], "the keys 2, 3 and 9 on the cards")
+        T.truthy(keys["Key 2"] and keys["Key 3"] and keys["Key 9"], "the keys 2, 3 and 9 on the rows")
         T.truthy(keys["Pistol"] and keys["SMG"], "and the names")
     end)
 
@@ -411,16 +425,14 @@ return function(T, Mock, root, coreRoot)
         world:Flush()
         panel:SetSize(900, 600)
         panel:Rebuild()
-        local function outlines()
+        local function texts()
             client:ClearDrawn()
-            panel:Paint(panel:GetSize())
-            local n = 0
-            for _, d in ipairs(client.drawn) do if d[1] == "outline" then n = n + 1 end end
-            return n
+            panel:PaintOver(panel:GetSize())
+            return table.concat(client:DrawnText(), "|")
         end
-        local without = outlines()
+        T.falsy(texts():find("In hand", 1, true))
         ply.activeWeapon = ply:GetWeapon("weapon_smg1")
-        T.eq(outlines(), without + 2, "a double frame: the weapon in the hand")
+        T.contains(texts(), "In hand")
 
         local tile = entryOf(panel, "tile", function(e) return e.weapon.class == "weapon_pistol" end)
         local cx, cy = center(tile.rect)
@@ -564,7 +576,7 @@ return function(T, Mock, root, coreRoot)
         T.eq(Inv.At(ply, slot), nil)
     end)
 
-    T.test("a double click on a weapon equips it; Sort puts things in order; an empty cell cannot be picked up", function()
+    T.test("a double click on a weapon equips it; an empty cell cannot be picked up", function()
         local world, _, client, ply, Inv, panel, C = opened()
         local env = client.env
         local cx, cy = center(panel:_CellRect(3))
@@ -580,12 +592,6 @@ return function(T, Mock, root, coreRoot)
         panel:OnMousePressed(env.MOUSE_LEFT)
         T.eq(panel._drag, nil, "nothing to pick up in an empty cell")
 
-        local sx, sy = center(panel._rects.sort)
-        hover(client, panel, sx, sy)
-        panel:OnMousePressed(env.MOUSE_LEFT)
-        panel:OnMouseReleased(env.MOUSE_LEFT)
-        world:Flush()
-        T.eq(Inv.At(ply, 1).name, "barrel", "sorted: by category, then by name")
     end)
 
     T.test("nothing is selected, and what the mouse is over is told by a tooltip that goes when the mouse goes", function()
@@ -812,7 +818,7 @@ return function(T, Mock, root, coreRoot)
         panel:PaintOver(panel:GetSize())
         local keys = {}
         for _, box in ipairs(client:TextBoxes()) do keys[box.text] = true end
-        for _, key in ipairs({ "1", "3", "7", "100", "?" }) do T.truthy(keys[key], "the key " .. key .. " is on a card") end
+        for _, key in ipairs({ "Key 1", "Key 3", "Key 7", "Key 100", "No key" }) do T.truthy(keys[key], key .. " is on a row") end
         assertFits(client, panel, "weird slots")
 
         -- the same weapons given in another order, or again: the strip is the same, nothing jumps between two refreshes
@@ -1123,13 +1129,12 @@ return function(T, Mock, root, coreRoot)
         local r = panel._rects
         T.truthy(r.ctr, "a second grid")
         T.eq(r.ctr.cell, r.cell, "the same cells")
-        T.truthy(r.grid.x + r.grid.w <= r.ctr.grid.x, "beside, not over")
-        T.truthy(r.invCaption and r.ctrCaption)
+        T.truthy(r.panels.inv.x + r.panels.inv.w <= r.panels.ammo.x and r.panels.ammo.x + r.panels.ammo.w <= r.panels.ctr.x, "hot bar, inventory, ammunition, then the chest, side by side")
         client:ClearDrawn()
         panel:PaintOver(panel:GetSize())
         local texts = {}
         for _, box in ipairs(client:TextBoxes()) do texts[box.text] = true end
-        T.truthy(texts["Safe"] and texts["Inventory"], "titles")
+        T.truthy(texts["Safe 1/12"] and texts["Inventory 4/30"], "titles with the numbers")
         local kinds = {}
         for _, leaf in ipairs(panel:LeafRects()) do kinds[leaf.kind] = true end
         T.truthy(kinds.ccell and kinds.cempty, "the chest has its items and its empty cells")
@@ -1266,5 +1271,39 @@ return function(T, Mock, root, coreRoot)
         T.truthy(shown)
         T.contains("|" .. table.concat(texts, "|") .. "|", "|brick|")
         T.contains("|" .. table.concat(texts, "|") .. "|", "|Quantity|8|Stack|64|")
+    end)
+    T.test("the strip at the top says what addons say about the player, and is not there when nobody says anything; a cell does not light up under the mouse", function()
+        local _, _, client, _, _, panel = opened()
+        local Status = client.env.OGP.Inventory.Status
+        panel:SetSize(900, 560)
+        panel:Rebuild()
+        T.eq(panel._rects.status, nil, "nothing to say: no strip")
+        Status.Add("t", function() return "$ 75 789.45" end)
+        Status.Add("broken", function() error("kaboom") end)
+        Status.Add("empty", function() return "" end)
+        panel:Rebuild()
+        T.truthy(panel._rects.status, "a strip")
+        client:ClearDrawn()
+        panel:PaintOver(panel:GetSize())
+        local seen = false
+        for _, box in ipairs(client:TextBoxes()) do if box.text == "$ 75 789.45" then seen = true end end
+        T.truthy(seen, "with the words")
+        assertFits(client, panel, "with a strip")
+        Status.Remove("t")
+        Status.Remove("broken")
+        Status.Remove("empty")
+        panel:Rebuild()
+        T.eq(panel._rects.status, nil)
+
+        -- no cell is a button: the same drawing whether the mouse is over a cell or not
+        local function drawing()
+            client:ClearDrawn()
+            panel:Paint(panel:GetSize())
+            return #client.drawn
+        end
+        local before = drawing()
+        local x, y = center(panel:_CellRect(1))
+        hover(client, panel, x, y)
+        T.eq(drawing(), before, "nothing lights up under the mouse")
     end)
 end

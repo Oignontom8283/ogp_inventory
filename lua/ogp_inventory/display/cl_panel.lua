@@ -1,23 +1,27 @@
--- The panel of the default display: what a player expects of an inventory, that works at any size.
+-- The panel of the default display: an inventory as the survival games have it, that keeps its proportions at any size.
 --
---   * on the left a column: the WEAPONS carried (a card for each: its model, its name, the number of its key) and under them the AMMUNITION
---     carried. There is no limit on the number of weapons: the list scrolls;
---   * a GRID of square cells, each one drawn like the cell of a game: a frame, a thin line of the color of its category, the 3D model of what
---     is in it (the icon of the game's spawn menu), the count in a small plate and the name on a band along the bottom. Empty cells are darker.
---     The window shows all the cells when it can, and a slim scrollbar appears when it cannot;
---   * when the player has a chest open, a second grid beside the first, with the same cells: things go from one to the other with the mouse.
+--   [ status: money ... ]
+--   [ Hot bar ][ Inventory 9/16 ................ ][ Ammo ][ Chest 5/5 ........ ]
 --
--- Nothing is written about what the mouse is over: it is a tooltip (OGP UI), made of what the providers of Info say (display/cl_info.lua).
--- Things are picked up with the mouse and put down in another cell (an empty one, a stack of the same kind, or a swap in the same inventory).
--- A weapon or a stack of ammunition dropped on the weapons or on the ammunition is equipped, dragged out to a grid it is put away, dragged out
--- of the window an item is put down in the world. Nothing waits for the server (see inventory/cl_inventory.lua).
+-- Each part is a PANEL: a title band (a tick of the accent color, the name, and how many on the right) over a dark recessed body.
+--   * Hot bar    the weapons carried, in rows (model, name, key of the game's bar); no limit on the number, the wheel scrolls;
+--   * Inventory  a grid of cells of a fixed size, from the top left; a cell has a dark frame, the slot number (#1) and the count (x25) in its
+--                corners, the 3D model, and the name on a darker band along the bottom; empty cells are only dark. A slim scrollbar appears when
+--                they do not all fit;
+--   * Ammo       the ammunition carried, in rows;
+--   * Chest      when one is open, a second grid with the same cells, after the ammunition.
+-- Nothing is selected: an inventory has nothing to select. What the mouse is over is told by a tooltip beside it (display/cl_info.lua).
+-- Things are picked up with the mouse and put down in another cell (an empty one, a stack of the same kind, or a swap in the same
+-- inventory). A weapon or a stack of ammunition dropped on the hot bar or the ammunition is equipped, dragged out to a grid it is put away,
+-- dragged out of the window an item is put down in the world. Nothing waits for the server (see inventory/cl_inventory.lua).
 --
--- NOTHING STICKS OUT: every size comes from the room there is and from the size of the screen (cl_fit.lua), every text is cut to its cell, a
--- model has the square of its cell, a model that is missing is a letter.
+-- NOTHING STICKS OUT, and the proportions stay: the cells have a size of their own (they do not stretch with the window), every size comes
+-- from the room and from the screen (cl_fit.lua), every text is cut to its place, a model has the square of its cell, a model that is
+-- missing is a letter. Colors are tokens of the theme: the look follows the theme.
 --
 --   left button   pick up the whole stack    right button  pick up half         Ctrl + left  pick up one
 --   double click  equip (or send to the other inventory)     right click  the actions          wheel  scroll what the mouse is over
---   click on a weapon card: take it in hand
+--   click on a weapon of the hot bar: take it in hand
 
 local Inventory = OGP.Inventory
 local Client = Inventory.Client
@@ -25,12 +29,12 @@ local Display = Inventory.Display
 local Fit = Inventory.Fit
 
 -- Sizes at a screen of 1080 pixels high; they grow and shrink with the screen.
-local BASE = { gap = 4, pad = 10, shelfPad = 6, cellMin = 48, cellMax = 92, drag = 5, lane = 8, radius = 2, column = 230 }
+local BASE = { gap = 4, pad = 10, panelGap = 8, body = 6, cellMin = 44, cellMax = 80, drag = 5, lane = 8, radius = 3, list = 150, listMax = 210 }
 local DOUBLE_CLICK = 0.35
-local MAX_ICONS = 160 -- icons kept for reuse; more than that are given up when they are not shown
 
 -- The color role of a category (a thin line on the cell): a role of the theme, never a color.
 local CATEGORY_ROLE = { weapons = "danger", ammo = "warning", consumables = "success", props = "accent" }
+local MAX_ICONS = 160 -- icons kept for reuse; more than that are given up when they are not shown
 
 local function screenScale() return Fit.ScreenScale() end
 
@@ -90,6 +94,12 @@ function Inventory.DefinePanel(ui)
         return surface.GetTextSize(text)
     end
 
+    -- a text with a shadow, as the cells of the games have it: it reads over any model
+    local function shadowed(text, font, x, y, token, xAlign, yAlign)
+        Draw.TextFont(text, font, x + 1, y + 1, "background", xAlign, yAlign)
+        Draw.TextFont(text, font, x, y, token, xAlign, yAlign)
+    end
+
     -- the weapon in the hand
     local function activeClass()
         local ply = LocalPlayer()
@@ -99,17 +109,10 @@ function Inventory.DefinePanel(ui)
         return nil
     end
 
-    -- Four small corners around a cell the mouse is over (or a drop would land on).
-    local function corners(rect, token, size)
+    local function outline(rect, token, thickness)
         local c = Theme.Color(token)
         surface.SetDrawColor(c.r, c.g, c.b, c.a)
-        local x1, y1, x2, y2 = rect.x + 2, rect.y + 2, rect.x + rect.w - 2, rect.y + rect.h - 2
-        local t = 2
-        for _, corner in ipairs({ { x1, y1, 1, 1 }, { x2, y1, -1, 1 }, { x1, y2, 1, -1 }, { x2, y2, -1, -1 } }) do
-            local cx, cy, dx, dy = corner[1], corner[2], corner[3], corner[4]
-            surface.DrawRect(dx > 0 and cx or cx - size, dy > 0 and cy or cy - t, size, t)
-            surface.DrawRect(dx > 0 and cx or cx - t, dy > 0 and cy or cy - size, t, size)
-        end
+        for i = 0, (thickness or 1) - 1 do surface.DrawOutlinedRect(rect.x + i, rect.y + i, rect.w - 2 * i, rect.h - 2 * i) end
     end
 
     Components.Register("InventoryPanel", {
@@ -131,18 +134,36 @@ function Inventory.DefinePanel(ui)
             local state = Client.GetState()
             local scale = screenScale()
             local function px(n) return math.max(1, math.floor(n * scale + 0.5)) end
-            local GAP, PAD, SHELF_PAD, LANE = px(BASE.gap), px(BASE.pad), px(BASE.shelfPad), px(BASE.lane)
+            local GAP, PAD, PGAP, BODY, LANE = px(BASE.gap), px(BASE.pad), px(BASE.panelGap), px(BASE.body), px(BASE.lane)
             local fh = textHeight("fontSmall")
-            local r = { fh = fh, gap = GAP, pad = PAD, shelfPad = SHELF_PAD, dragDistance = px(BASE.drag), radius = px(BASE.radius) }
+            local r = { fh = fh, gap = GAP, pad = PAD, dragDistance = px(BASE.drag), radius = px(BASE.radius) }
 
-            -- the line at the top: what is used, and the sort button
-            local topH = math.max(px(28), fh + px(10))
-            local sortW = math.max(px(56), (Draw.TextSize("Sort", "fontSmall")) + px(22))
-            r.top = { x = PAD, y = PAD, w = w - 2 * PAD, h = topH }
-            r.sort = { x = r.top.x + r.top.w - sortW, y = PAD, w = sortW, h = topH }
-            r.usage = { x = PAD, y = PAD, w = math.max(0, r.top.w - sortW - GAP), h = topH }
-            local mainY = PAD + topH + PAD
-            local available = math.max(0, h - mainY - PAD)
+            -- the strip at the top: words about the player (their money...), only when there are some
+            local status = Inventory.Status and Inventory.Status.Text() or ""
+            local stripH = status ~= "" and (fh + px(10)) or 0
+            r.status = stripH > 0 and { x = PAD, y = PAD, w = w - 2 * PAD, h = stripH, text = status } or nil
+            local panelsY = PAD + (stripH > 0 and (stripH + PGAP) or 0)
+            local panelsH = math.max(0, h - panelsY - PAD)
+            local head = math.max(px(24), fh + px(10))
+            r.head = head
+
+            -- the panels, side by side: hot bar, inventory, ammunition, and the chest when one is open
+            local container = state.container
+            local listW = math.min(math.max(px(BASE.list), math.floor(w * 0.17)), px(BASE.listMax), math.floor(w * 0.3))
+            local remaining = math.max(1, w - 2 * PAD - 2 * listW - PGAP * (container and 3 or 2))
+            local invW = container and math.floor(remaining / 2) or remaining
+            local ctrW = container and (remaining - invW) or 0
+            local x = PAD
+            local function panel(width)
+                local p = { x = x, y = panelsY, w = width, h = panelsH }
+                p.head = { x = p.x, y = p.y, w = p.w, h = math.min(head, p.h) }
+                p.body = { x = p.x, y = p.y + p.head.h, w = p.w, h = math.max(0, p.h - p.head.h) }
+                p.inner = { x = p.body.x + BODY, y = p.body.y + BODY, w = math.max(1, p.body.w - 2 * BODY), h = math.max(0, p.body.h - 2 * BODY) }
+                x = x + width + PGAP
+                return p
+            end
+            r.panels = { hot = panel(listW), inv = panel(invW), ammo = panel(listW) }
+            if container then r.panels.ctr = panel(ctrW) end
 
             -- the weapons, in the order of the game's bar: by key, those with no valid key last, then by place in the key
             local weapons = {}
@@ -157,88 +178,57 @@ function Inventory.DefinePanel(ui)
             end)
             r.weapons = weapons
 
-            -- three columns, as in the games this comes from: the hotbar on the left (the weapons carried, in slots), the inventory in the
-            -- middle, on the right the ammunition (and the chest, over it, when one is open)
-            local container = state.container
-            local hotW = math.min(math.max(px(52), math.min(px(80), math.floor(w * 0.1))), math.floor(w * 0.2))
-            local rightW = container and math.floor(w * 0.4) or math.min(math.max(px(150), math.floor(w * 0.24)), px(230), math.floor(w * 0.35))
-            local gridsX = PAD + hotW + PAD
-            local invW = math.max(1, w - gridsX - PAD - rightW - PAD)
-            local rightX = w - PAD - rightW
-            local cellMin, cellMax = px(BASE.cellMin), px(BASE.cellMax)
-
-            -- the hotbar: square slots one under the other, as many as the height allows
-            r.shelf = { x = PAD, y = mainY, w = hotW, h = available }
-            r.shelfHeader = 0
-            r.slot = hotW
-            r.shelfLines = math.max(0, math.floor((available + GAP) / (hotW + GAP)))
+            -- the rows of the hot bar and of the ammunition: a model, two lines of text
+            r.row = math.max(px(46), 2 * fh + px(10))
+            r.shelf, r.ammo = r.panels.hot.inner, r.panels.ammo.inner
+            r.shelfLines = math.max(0, math.floor((r.shelf.h + 2) / (r.row + 2)))
             r.weaponRows = #weapons
-            r.hotEmpty = math.max(0, math.min(r.shelfLines, 6) - #weapons) -- empty slots shown after the weapons, so it reads as a bar
+            r.ammoRows = math.max(0, math.floor((r.ammo.h + 2) / (r.row + 2)))
 
-            -- the ammunition, in a box as tall as its list (at most a share of the height when a chest is open)
-            local header = fh + px(8)
-            local ammoRow = math.max(px(34), fh + px(14))
-            local ammoMin = header + ammoRow + px(6)
-            local ammoWanted = header + math.max(1, #state.ammo) * (ammoRow + 2) + px(6)
-            local ammoCap = container and math.floor(available * 0.35) or available
-            local ammoH = math.max(0, math.min(math.max(ammoMin, ammoWanted), ammoCap))
-            local ammoY = container and (mainY + available - ammoH) or mainY
-            r.ammo = { x = rightX, y = ammoY, w = rightW, h = ammoH }
-            r.ammoHeader, r.ammoRow = header, ammoRow
-            r.ammoRows = math.max(0, math.floor((ammoH - header - px(4) + 2) / (ammoRow + 2)))
-
-            -- the grids; columns that leave no ragged last row, as big as the room allows (up to a limit); all the rows if they fit, else the
-            -- cells are as wide as the width allows and a scrollbar appears. `limit`: the cells are no bigger than that (both grids the same).
-            local captionH = container and (fh + px(8)) or 0
-            local gy = mainY + captionH
-            local function gridLayout(x, roomW, gh, cells, limit)
+            -- the grids: cells of a size of their own (the number that fits the width, from the left), the same in both grids
+            local cellMin, cellMax = px(BASE.cellMin), px(BASE.cellMax)
+            local function gridLayout(inner, cells, limit)
                 cells = math.max(1, cells)
                 local function widthCell(c, room) return math.floor((room - (c - 1) * GAP) / c) end
-                local function lessColumns(c, room)
+                local function columnsFor(room)
+                    local c = math.max(1, math.floor((room + GAP) / (px(72) + GAP)))
                     while c > 1 and widthCell(c, room) < cellMin do c = c - 1 end
+                    while widthCell(c, room) > cellMax do c = c + 1 end
                     return c
                 end
-                local room = roomW
-                local columns = lessColumns(Fit.Columns(cells, math.max(1, math.floor((room + GAP) / (cellMin + GAP)))), room)
-                local cell = math.min(cellMax, widthCell(columns, room))
-                local fitHeight = math.floor((gh + GAP) / math.ceil(cells / columns)) - GAP
-                local scrolls = false
-                if fitHeight >= cellMin then
-                    cell = math.min(cell, fitHeight)
-                else
-                    scrolls = true
-                    room = roomW - LANE - GAP
-                    columns = lessColumns(columns, room)
-                    cell = math.min(cellMax, widthCell(columns, room))
+                local room = inner.w
+                local columns = columnsFor(room)
+                local cell = math.max(1, widthCell(columns, room))
+                -- the cells do not fit in the height: a scrollbar takes a lane on the right
+                local scrolls = math.ceil(cells / columns) * (cell + GAP) - GAP > inner.h
+                if scrolls then
+                    room = math.max(1, inner.w - LANE - GAP)
+                    columns = columnsFor(room)
+                    cell = math.max(1, widthCell(columns, room))
                 end
                 if limit then cell = math.min(cell, limit) end
-                cell = math.max(1, cell)
-                local g = { x = x, w = roomW, cells = cells, columns = columns, cell = cell }
-                g.offset = math.max(0, math.floor((room - (columns * cell + (columns - 1) * GAP)) / 2))
-                g.rows = math.ceil(cells / columns)
-                g.visibleRows = math.max(0, math.floor((gh + GAP) / (cell + GAP)))
-                g.rect = { x = x, y = gy, w = roomW, h = gh }
-                if scrolls and gh > 0 then g.bar = { x = x + roomW - LANE, y = gy, w = LANE, h = gh } end
+                local g = { cells = cells, columns = columns, cell = cell, rows = math.ceil(cells / columns) }
+                g.visibleRows = math.max(0, math.floor((inner.h + GAP) / (cell + GAP)))
+                g.rect = { x = inner.x, y = inner.y, w = inner.w, h = inner.h }
+                if scrolls and inner.h > 0 then g.bar = { x = inner.x + inner.w - LANE, y = inner.y, w = LANE, h = inner.h } end
                 return g
             end
-
-            local invH = math.max(0, available - captionH)
-            local ctrH = container and math.max(0, ammoY - PAD - gy) or 0
-            local inv = gridLayout(gridsX, invW, invH, state.cells)
-            local ctr = container and gridLayout(rightX, rightW, ctrH, container.cells)
+            local inv = gridLayout(r.panels.inv.inner, state.cells)
+            local ctr = container and gridLayout(r.panels.ctr.inner, container.cells)
             if ctr then
                 local limit = math.min(inv.cell, ctr.cell)
-                inv, ctr = gridLayout(gridsX, invW, invH, state.cells, limit), gridLayout(rightX, rightW, ctrH, container.cells, limit)
-                r.invCaption = { x = inv.x, y = mainY, w = inv.w, h = captionH }
-                r.ctrCaption = { x = ctr.x, y = mainY, w = ctr.w, h = captionH }
+                inv, ctr = gridLayout(r.panels.inv.inner, state.cells, limit), gridLayout(r.panels.ctr.inner, container.cells, limit)
             end
-            r.grid, r.columns, r.cell, r.gridOffset, r.rows, r.visibleRows, r.bar = inv.rect, inv.columns, inv.cell, inv.offset, inv.rows, inv.visibleRows, inv.bar
+            r.grid, r.columns, r.cell, r.rows, r.visibleRows, r.bar = inv.rect, inv.columns, inv.cell, inv.rows, inv.visibleRows, inv.bar
+            r.gridOffset = 0
             if ctr then
-                r.ctr = { grid = ctr.rect, columns = ctr.columns, cell = ctr.cell, offset = ctr.offset, rows = ctr.rows, visibleRows = ctr.visibleRows, bar = ctr.bar, cells = ctr.cells }
+                r.ctr = { grid = ctr.rect, columns = ctr.columns, cell = ctr.cell, offset = 0, rows = ctr.rows, visibleRows = ctr.visibleRows, bar = ctr.bar, cells = ctr.cells }
             end
-            -- names on the cells only when the cell is big enough for a band of text that leaves the model room
-            r.nameBand = (inv.cell >= px(60) and fh + 4 <= inv.cell * 0.3) and (fh + 4) or 0
-            r.slotBand = (hotW >= px(60) and fh + 4 <= hotW * 0.3) and (fh + 4) or 0
+            -- the text in a cell is small and follows the cell; the name has a band along the bottom when the cell is big enough
+            r.cellFont = sizedFont(Fit.FontSize(inv.cell, 0.15, 8, 40))
+            local _, th = sizeIn(r.cellFont, "Ag")
+            r.cellText = th
+            r.nameBand = (inv.cell >= px(52) and th + 4 <= inv.cell * 0.32) and (th + 4) or 0
             return r
         end,
 
@@ -247,13 +237,13 @@ function Inventory.DefinePanel(ui)
             local index = slot - 1
             local row, column = math.floor(index / r.columns) - self._scroll.grid, index % r.columns
             if row < 0 or row >= r.visibleRows then return nil end
-            return { x = r.grid.x + r.gridOffset + column * (r.cell + r.gap), y = r.grid.y + row * (r.cell + r.gap), w = r.cell, h = r.cell }
+            return { x = r.grid.x + column * (r.cell + r.gap), y = r.grid.y + row * (r.cell + r.gap), w = r.cell, h = r.cell }
         end,
 
         _SlotAt = function(self, x, y)
             local r = self._rects
             if not r.grid or not inside(r.grid, x, y) or r.cell == 0 then return nil end
-            local column = math.floor((x - r.grid.x - r.gridOffset) / (r.cell + r.gap))
+            local column = math.floor((x - r.grid.x) / (r.cell + r.gap))
             local row = math.floor((y - r.grid.y) / (r.cell + r.gap)) + self._scroll.grid
             if column < 0 or column >= r.columns then return nil end
             local slot = row * r.columns + column + 1
@@ -270,13 +260,13 @@ function Inventory.DefinePanel(ui)
             local index = slot - 1
             local row, column = math.floor(index / c.columns) - self._scroll.ctr, index % c.columns
             if row < 0 or row >= c.visibleRows then return nil end
-            return { x = c.grid.x + c.offset + column * (c.cell + self._rects.gap), y = c.grid.y + row * (c.cell + self._rects.gap), w = c.cell, h = c.cell }
+            return { x = c.grid.x + column * (c.cell + self._rects.gap), y = c.grid.y + row * (c.cell + self._rects.gap), w = c.cell, h = c.cell }
         end,
 
         _CtrSlotAt = function(self, x, y)
             local r, c = self._rects, self._rects.ctr
             if not c or not inside(c.grid, x, y) or c.cell == 0 then return nil end
-            local column = math.floor((x - c.grid.x - c.offset) / (c.cell + r.gap))
+            local column = math.floor((x - c.grid.x) / (c.cell + r.gap))
             local row = math.floor((y - c.grid.y) / (c.cell + r.gap)) + self._scroll.ctr
             if column < 0 or column >= c.columns then return nil end
             local slot = row * c.columns + column + 1
@@ -285,11 +275,12 @@ function Inventory.DefinePanel(ui)
             return slot
         end,
 
-        -- The model of a cell goes above the band of the name, with a margin.
+        -- The model of a cell goes above the band of the name, below the line of the numbers, with a margin.
         _CellIconBox = function(self, rect)
             local r = self._rects
-            local band = r.nameBand > 0 and (r.nameBand + 3) or 0
-            return squareIn(rect.x, rect.y, rect.w, rect.h - band, math.max(2, math.floor(rect.w * 0.07)))
+            local top = math.floor(r.cellText * 0.6)
+            local band = r.nameBand > 0 and (r.nameBand + 2) or 0
+            return squareIn(rect.x, rect.y + top, rect.w, rect.h - top - band, math.max(1, math.floor(rect.w * 0.04)))
         end,
 
         -- The things drawn and touched: the items of the grids, the weapons, the ammunition. Made again when the state, the size or a scroll
@@ -326,22 +317,14 @@ function Inventory.DefinePanel(ui)
                 end
             end
 
-            -- the hotbar: the slots that can be seen (the weapons, then a few empty ones so that it reads as a bar)
-            local band = r.slotBand > 0 and (r.slotBand + 3) or 0
+            -- the hot bar: the weapons that can be seen, in rows
+            local function rowRect(inner, i) return { x = inner.x, y = inner.y + i * (r.row + 2), w = inner.w, h = r.row } end
+            local iconMargin = math.max(2, math.floor(r.row * 0.08))
             for index, weapon in ipairs(r.weapons) do
-                local row = index - 1 - self._scroll.shelf
-                if row >= 0 and row < r.shelfLines then
-                    local rect = { x = r.shelf.x, y = r.shelf.y + row * (r.slot + r.gap), w = r.slot, h = r.slot }
-                    entries[#entries + 1] = {
-                        kind = "tile", weapon = weapon, model = weapon.model, name = weapon.name, rect = rect,
-                        iconBox = squareIn(rect.x, rect.y, rect.w, rect.h - band, math.max(2, math.floor(rect.w * 0.07))),
-                    }
-                end
-            end
-            for i = 1, r.hotEmpty do
-                local row = #r.weapons + i - 1 - self._scroll.shelf
-                if row >= 0 and row < r.shelfLines then
-                    entries[#entries + 1] = { kind = "hempty", number = #r.weapons + i, rect = { x = r.shelf.x, y = r.shelf.y + row * (r.slot + r.gap), w = r.slot, h = r.slot } }
+                local line = index - 1 - self._scroll.shelf
+                if line >= 0 and line < r.shelfLines then
+                    local rect = rowRect(r.shelf, line)
+                    entries[#entries + 1] = { kind = "tile", weapon = weapon, model = weapon.model, name = weapon.name, rect = rect, iconBox = squareIn(rect.x, rect.y, rect.h, rect.h, iconMargin) }
                 end
             end
 
@@ -349,11 +332,8 @@ function Inventory.DefinePanel(ui)
             for i = 1, r.ammoRows do
                 local ammo = state.ammo[i + self._scroll.ammo]
                 if not ammo then break end
-                local rect = { x = r.ammo.x + r.gap, y = r.ammo.y + r.ammoHeader + (i - 1) * (r.ammoRow + 2), w = r.ammo.w - 2 * r.gap, h = r.ammoRow }
-                entries[#entries + 1] = {
-                    kind = "ammo", ammo = ammo, model = ammo.model, name = ammo.name, rect = rect,
-                    iconBox = squareIn(rect.x, rect.y, rect.h, rect.h, math.max(2, math.floor(rect.h * 0.1))),
-                }
+                local rect = rowRect(r.ammo, i - 1)
+                entries[#entries + 1] = { kind = "ammo", ammo = ammo, model = ammo.model, name = ammo.name, rect = rect, iconBox = squareIn(rect.x, rect.y, rect.h, rect.h, iconMargin) }
             end
             self._entries = entries
             self:_PlaceIcons()
@@ -404,7 +384,7 @@ function Inventory.DefinePanel(ui)
 
         PerformLayout = function(self) self:Rebuild() end,
 
-        -- Every rectangle that holds something (a cell, a card, a row...): what is drawn in one must stay in it. For the tests.
+        -- Every rectangle that holds something (a cell, a row, a title...): what is drawn in one must stay in it. For the tests.
         LeafRects = function(self)
             local leaves = {}
             for _, e in ipairs(self._entries) do leaves[#leaves + 1] = { kind = e.kind, rect = e.rect } end
@@ -418,29 +398,43 @@ function Inventory.DefinePanel(ui)
                     local rect = self:_CtrRect(slot)
                     if rect and not self._ctrBySlot[slot] then leaves[#leaves + 1] = { kind = "cempty", rect = rect } end
                 end
-                leaves[#leaves + 1] = { kind = "caption", rect = r.invCaption }
-                leaves[#leaves + 1] = { kind = "caption", rect = r.ctrCaption }
             end
-            leaves[#leaves + 1] = { kind = "usage", rect = r.usage }
-            leaves[#leaves + 1] = { kind = "sort", rect = r.sort }
-            leaves[#leaves + 1] = { kind = "ammoBox", rect = r.ammo }
-            leaves[#leaves + 1] = { kind = "shelf", rect = r.shelf }
+            for name, p in pairs(r.panels) do leaves[#leaves + 1] = { kind = "head:" .. name, rect = p.head } end
+            if r.status then leaves[#leaves + 1] = { kind = "status", rect = r.status } end
             return leaves
         end,
 
         -- Drawing --------------------------------------------------------------------------------------------------------------------------------
 
-        -- The frame of a cell: dark when empty, lighter with something in it, the accent when the mouse is over it or a drop would land on it, and
-        -- a thin line of the color of the category of what it holds.
-        _PaintCell = function(self, rect, item, hovered, dropping, hidden)
+        -- The frame of a cell: a dark outline, a fill a little lighter with something in it, a faint light along the top edge and a thin line of
+        -- the color of the category along the bottom. Nothing about the mouse: a cell is not a button.
+        _PaintCell = function(self, rect, item, hidden)
             local r = self._rects
             local filled = item ~= nil and not hidden
-            local fill = filled and (hovered and "hover" or "surfaceAlt") or "background"
-            Draw.Box(rect.x, rect.y, rect.w, rect.h, fill, (hovered and filled) and "accent" or (dropping and "accent" or "border"), r.radius)
+            Draw.Box(rect.x, rect.y, rect.w, rect.h, filled and "surfaceAlt" or "surface", "border", r.radius)
             if filled then
+                local light = Theme.Color("text")
+                surface.SetDrawColor(light.r, light.g, light.b, 22)
+                surface.DrawRect(rect.x + 2, rect.y + 2, math.max(1, rect.w - 4), 1)
                 local c = Theme.Color(CATEGORY_ROLE[item.category] or "textMuted")
-                surface.SetDrawColor(c.r, c.g, c.b, hovered and 255 or 150)
-                surface.DrawRect(rect.x + r.radius, rect.y + 2, math.max(1, rect.w - 2 * r.radius), 2)
+                surface.SetDrawColor(c.r, c.g, c.b, 170)
+                surface.DrawRect(rect.x + 2, rect.y + rect.h - 3, math.max(1, rect.w - 4), 1)
+            end
+        end,
+
+        -- A panel: a dark recessed body, and over it a title band with a tick of the accent color.
+        _PaintPanel = function(self, p)
+            local r = self._rects
+            Draw.Box(p.x, p.y, p.w, p.h, "background", "border", r.radius)
+            if p.head.h > 0 then
+                Draw.Box(p.head.x + 1, p.head.y + 1, p.head.w - 2, p.head.h - 1, "surfaceAlt", nil, 0)
+                local c = Theme.Color("accent")
+                surface.SetDrawColor(c.r, c.g, c.b, 255)
+                local tick = math.max(2, math.floor(p.head.h * 0.12))
+                surface.DrawRect(p.head.x + 1, p.head.y + 1, tick, p.head.h - 1)
+                local line = Theme.Color("border")
+                surface.SetDrawColor(line.r, line.g, line.b, line.a)
+                surface.DrawRect(p.head.x + 1, p.head.y + p.head.h - 1, p.head.w - 2, 1)
             end
         end,
 
@@ -454,11 +448,8 @@ function Inventory.DefinePanel(ui)
             for slot = 1, cells do
                 local rect = rectOf(self, slot)
                 if rect then
-                    local hovered = type(self._hover) == "number" and which == "inv" and self._hover == slot
-                    if which == "ctr" and type(self._hover) == "table" and self._hover.kind == "ccell" and self._hover.slot == slot then hovered = true end
-                    local dropping = self._dropCell ~= nil and self._dropCell.side == which and self._dropCell.slot == slot
                     local carried = drag and drag.kind == kind and drag.slot == slot
-                    self:_PaintCell(rect, items[slot], hovered, dropping, carried)
+                    self:_PaintCell(rect, items[slot], carried)
                 end
             end
             local bar
@@ -467,9 +458,9 @@ function Inventory.DefinePanel(ui)
                 local scroll = which == "inv" and self._scroll.grid or self._scroll.ctr
                 local rows = which == "inv" and r.rows or r.ctr.rows
                 local visible = which == "inv" and r.visibleRows or r.ctr.visibleRows
-                Draw.Box(bar.x, bar.y, bar.w, bar.h, "background", nil, math.floor(bar.w / 2))
+                Draw.Box(bar.x, bar.y, bar.w, bar.h, "surface", nil, math.floor(bar.w / 2))
                 local span = math.max(1, rows - visible)
-                local thumbH = math.max(math.min(bar.h, r.gap * 4), math.floor(bar.h * visible / rows))
+                local thumbH = math.max(math.min(bar.h, r.gap * 4), math.floor(bar.h * visible / math.max(1, rows)))
                 local thumbY = bar.y + math.floor((bar.h - thumbH) * scroll / span)
                 Draw.Box(bar.x, thumbY, bar.w, thumbH, "border", nil, math.floor(bar.w / 2))
             end
@@ -479,40 +470,25 @@ function Inventory.DefinePanel(ui)
             if not self._rects.grid then self:Rebuild() end
             local r, state = self._rects, Client.GetState()
             if not r.grid then return end
-            local radius = r.radius
 
-            -- the top line
-            Draw.Box(r.sort.x, r.sort.y, r.sort.w, r.sort.h, self._hover == "sort" and "hover" or "surfaceAlt", "border", radius)
-
-            -- the grids
+            if r.status then Draw.Box(r.status.x, r.status.y, r.status.w, r.status.h, "surfaceAlt", "border", r.radius) end
+            for _, name in ipairs({ "hot", "inv", "ammo", "ctr" }) do
+                if r.panels[name] then self:_PaintPanel(r.panels[name]) end
+            end
             self:_PaintGrid("inv")
             if r.ctr then self:_PaintGrid("ctr") end
 
-            -- the hotbar
+            -- the rows of the hot bar and of the ammunition
             local active = activeClass()
             for _, e in ipairs(self._entries) do
-                if e.kind == "tile" then
-                    local isActive = active ~= nil and active == e.weapon.class
-                    local dropping = self._dropTarget == "shelf"
-                    self:_PaintCell(e.rect, { category = "weapons" }, self._hover == e, false, false)
-                    if isActive or dropping then
+                if e.kind == "tile" or e.kind == "ammo" then
+                    local isActive = e.kind == "tile" and active ~= nil and active == e.weapon.class
+                    Draw.Box(e.rect.x, e.rect.y, e.rect.w, e.rect.h, isActive and "hover" or "surfaceAlt", "border", r.radius)
+                    if isActive then
                         local c = Theme.Color("accent")
-                        surface.SetDrawColor(c.r, c.g, c.b, c.a)
-                        surface.DrawOutlinedRect(e.rect.x, e.rect.y, e.rect.w, e.rect.h)
-                        surface.DrawOutlinedRect(e.rect.x + 1, e.rect.y + 1, e.rect.w - 2, e.rect.h - 2)
+                        surface.SetDrawColor(c.r, c.g, c.b, 255)
+                        surface.DrawRect(e.rect.x + 1, e.rect.y + 1, 3, e.rect.h - 2)
                     end
-                elseif e.kind == "hempty" then
-                    self:_PaintCell(e.rect, nil, false, self._dropTarget == "shelf", false)
-                end
-            end
-
-            -- the ammunition
-            if r.ammo.h > 0 then
-                Draw.Box(r.ammo.x, r.ammo.y, r.ammo.w, r.ammo.h, "surface", self._dropTarget == "ammo" and "accent" or "border", radius)
-            end
-            for _, e in ipairs(self._entries) do
-                if e.kind == "ammo" then
-                    Draw.Box(e.rect.x, e.rect.y, e.rect.w, e.rect.h, self._hover == e and "hover" or "surfaceAlt", self._hover == e and "accent" or "border", radius)
                 end
             end
         end,
@@ -523,91 +499,85 @@ function Inventory.DefinePanel(ui)
             if not r.grid then return end
             local fh = r.fh
             local drag = self._drag and self._drag.started and self._drag.entry
+            local font = r.cellFont
 
-            -- the top line: what is used
-            local usage = "Slots " .. state.usage.slots .. (state.limits.slots > 0 and ("/" .. state.limits.slots) or "")
-            if r.usage.h >= fh then
-                Draw.Text(Fit.Text(usage, "fontSmall", r.usage.w - 4), "fontSmall", r.usage.x + 2, r.usage.y + r.usage.h / 2, "surfaceTextMuted", TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
-            end
-            if r.sort.h >= fh then
-                Draw.Text("Sort", "fontSmall", r.sort.x + r.sort.w / 2, r.sort.y + r.sort.h / 2, "surfaceText", TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
-            end
-            if r.ctr and r.invCaption.h >= fh then
-                Draw.Text(Fit.Text("Inventory", "fontSmall", r.invCaption.w - 4), "fontSmall", r.invCaption.x + 2, r.invCaption.y + r.invCaption.h / 2, "surfaceTextMuted", TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
-                Draw.Text(Fit.Text(state.container.name, "fontSmall", r.ctrCaption.w - 4), "fontSmall", r.ctrCaption.x + 2, r.ctrCaption.y + r.ctrCaption.h / 2, "surfaceTextMuted", TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
+            -- the strip at the top
+            if r.status and r.status.h >= fh then
+                Draw.Text(Fit.Text(r.status.text, "fontSmall", r.status.w - 16), "fontSmall", r.status.x + 8, r.status.y + r.status.h / 2, "surfaceText", TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
             end
 
-            local countFont = sizedFont(Fit.FontSize(r.cell, 0.2, 9, 18 * 3))
-            local keyFont = sizedFont(Fit.FontSize(r.slot, 0.2, 9, 16 * 3))
-            for _, e in ipairs(self._entries) do
-                if e.kind == "cell" or e.kind == "ccell" then
-                    local carried = drag == e
-                    if not carried then
-                        if not hasModel(e.model) then self:_PaintInitial(e) end
-                        -- the name on a band along the bottom
-                        if r.nameBand > 0 then
-                            local band = { x = e.rect.x + 2, y = e.rect.y + e.rect.h - r.nameBand - 2, w = e.rect.w - 4, h = r.nameBand }
-                            Draw.Box(band.x, band.y, band.w, band.h, "surface", nil, 3)
-                            Draw.Text(Fit.Text(e.name, "fontSmall", band.w - 6), "fontSmall", band.x + band.w / 2, band.y + band.h / 2, "surfaceText", TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
-                        end
-                        -- the count in a small plate at the top right
-                        if e.item.count > 1 then
-                            local margin = math.max(2, math.floor(e.rect.w * 0.05))
-                            local text = Fit.Text("x" .. Fit.Abbreviate(e.item.count), nil, math.floor(e.rect.w * 0.8) - 6, measureIn(countFont))
-                            local tw, th = sizeIn(countFont, text)
-                            if text ~= "" and th + 2 <= e.rect.h * 0.4 then
-                                local plate = { w = tw + 6, h = th + 2 }
-                                plate.x, plate.y = e.rect.x + e.rect.w - margin - plate.w, e.rect.y + margin + 2
-                                Draw.Box(plate.x, plate.y, plate.w, plate.h, "background", nil, 3)
-                                Draw.TextFont(text, countFont, plate.x + plate.w / 2, plate.y + plate.h / 2, "text", TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
-                            end
-                        end
-                        if self._hover == e or self._hover == (e.kind == "cell" and e.slot or nil) then corners(e.rect, "accent", math.max(4, math.floor(e.rect.w * 0.14))) end
+            -- the titles of the panels
+            local function title(p, text)
+                if p.head.h < fh then return end
+                local tick = math.max(2, math.floor(p.head.h * 0.12))
+                local x = p.head.x + tick + r.pad
+                Draw.Text(Fit.Text(text, "fontSmall", p.head.w - (x - p.head.x) - 6), "fontSmall", x, p.head.y + p.head.h / 2, "surfaceText", TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
+            end
+            title(r.panels.hot, "Hot bar")
+            local slots = state.limits.slots > 0 and ("/" .. state.limits.slots) or ""
+            title(r.panels.inv, "Inventory " .. state.usage.slots .. slots)
+            title(r.panels.ammo, "Ammo")
+            if r.panels.ctr then title(r.panels.ctr, state.container.name .. " " .. #state.container.items .. "/" .. state.container.cells) end
+
+            -- the slot numbers of the empty cells, faint
+            local function numbers(which)
+                local cells = which == "inv" and state.cells or r.ctr.cells
+                local rectOf = which == "inv" and self._CellRect or self._CtrRect
+                local items = which == "inv" and self._bySlot or self._ctrBySlot
+                for slot = 1, cells do
+                    local rect = rectOf(self, slot)
+                    if rect and not items[slot] and r.cellText + 4 <= rect.h then
+                        Draw.TextFont(Fit.Text("#" .. slot, nil, rect.w - 6, measureIn(font)), font, rect.x + 3, rect.y + 2, "surfaceTextMuted", TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
                     end
-                elseif e.kind == "hempty" then
-                    local font = sizedFont(Fit.FontSize(e.rect.h, 0.3, 9, 20 * 3))
-                    Draw.TextFont(tostring(e.number), font, e.rect.x + e.rect.w / 2, e.rect.y + e.rect.h / 2, "surfaceTextMuted", TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
-                elseif e.kind == "tile" then
-                    if not hasModel(e.model) then self:_PaintInitial(e) end
-                    if r.slotBand > 0 then
-                        local band = { x = e.rect.x + 2, y = e.rect.y + e.rect.h - r.slotBand - 2, w = e.rect.w - 4, h = r.slotBand }
-                        Draw.Box(band.x, band.y, band.w, band.h, "surface", nil, 2)
-                        Draw.Text(Fit.Text(e.name, "fontSmall", band.w - 6), "fontSmall", band.x + band.w / 2, band.y + band.h / 2, "surfaceText", TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
-                    end
-                    -- the number of the key in the game's bar, in a small plate at the top left
-                    local group = groupOf(e.weapon.slot)
-                    local number = group >= 0 and tostring(group + 1) or "?"
-                    local tw, th = sizeIn(keyFont, number)
-                    local margin = math.max(2, math.floor(e.rect.w * 0.05))
-                    local plate = { x = e.rect.x + margin + 1, y = e.rect.y + margin + 2, w = math.max(th + 2, tw + 6), h = th + 2 }
-                    if plate.w <= e.rect.w * 0.6 and plate.h <= e.rect.h * 0.4 then
-                        Draw.Box(plate.x, plate.y, plate.w, plate.h, "background", nil, 2)
-                        Draw.TextFont(number, keyFont, plate.x + plate.w / 2, plate.y + plate.h / 2, "text", TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
-                    end
-                    if self._hover == e then corners(e.rect, "accent", math.max(4, math.floor(e.rect.w * 0.14))) end
-                elseif e.kind == "ammo" then
-                    local iconW = e.iconBox.w + 2 * r.gap
-                    local count = Fit.Text(Fit.Abbreviate(e.ammo.count), "fontSmall", math.floor(e.rect.w * 0.4))
-                    local countW = (Draw.TextSize(count, "fontSmall"))
-                    local nameRoom = e.rect.w - iconW - countW - 3 * r.gap
-                    Draw.Text(Fit.Text(e.name, "fontSmall", nameRoom), "fontSmall", e.rect.x + iconW, e.rect.y + e.rect.h / 2, "surfaceText", TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
-                    Draw.Text(count, "fontSmall", e.rect.x + e.rect.w - r.gap - 2, e.rect.y + e.rect.h / 2, "surfaceTextMuted", TEXT_ALIGN_RIGHT, TEXT_ALIGN_CENTER)
-                    if not hasModel(e.model) then self:_PaintInitial(e) end
                 end
             end
+            numbers("inv")
+            if r.ctr then numbers("ctr") end
 
-            -- a drop that would land in a cell: its corners
+            for _, e in ipairs(self._entries) do
+                if e.kind == "cell" or e.kind == "ccell" then
+                    if drag ~= e then
+                        if not hasModel(e.model) then self:_PaintInitial(e) end
+                        -- the name on a darker band along the bottom
+                        if r.nameBand > 0 then
+                            local band = { x = e.rect.x + 2, y = e.rect.y + e.rect.h - r.nameBand - 3, w = e.rect.w - 4, h = r.nameBand }
+                            Draw.Box(band.x, band.y, band.w, band.h, "background", nil, 0)
+                            Draw.TextFont(Fit.Text(e.name, nil, band.w - 4, measureIn(font)), font, band.x + band.w / 2, band.y + band.h / 2, "text", TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+                        end
+                        -- the slot number at the top left, the count at the top right
+                        local slotText = Fit.Text("#" .. e.slot, nil, math.floor(e.rect.w * 0.45), measureIn(font))
+                        local slotW = sizeIn(font, slotText)
+                        shadowed(slotText, font, e.rect.x + 3, e.rect.y + 2, "surfaceTextMuted", TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+                        if e.item.count > 1 then
+                            local room = e.rect.w - slotW - 10
+                            local count = Fit.Text("x" .. Fit.Abbreviate(e.item.count), nil, room, measureIn(font))
+                            shadowed(count, font, e.rect.x + e.rect.w - 3, e.rect.y + 2, "text", TEXT_ALIGN_RIGHT, TEXT_ALIGN_TOP)
+                        end
+                    end
+                elseif e.kind == "tile" then
+                    if not hasModel(e.model) then self:_PaintInitial(e) end
+                    local textX = e.iconBox.x + e.iconBox.w + r.gap + 2
+                    local room = e.rect.x + e.rect.w - textX - 4
+                    local group = groupOf(e.weapon.slot)
+                    local sub = group >= 0 and ("Key " .. (group + 1)) or "No key"
+                    local isActive = activeClass() == e.weapon.class
+                    Draw.Text(Fit.Text(e.name, "fontSmall", room), "fontSmall", textX, e.rect.y + e.rect.h / 2 - 1, "surfaceText", TEXT_ALIGN_LEFT, TEXT_ALIGN_BOTTOM)
+                    Draw.Text(Fit.Text(isActive and "In hand" or sub, "fontSmall", room), "fontSmall", textX, e.rect.y + e.rect.h / 2 + 1, isActive and "accent" or "surfaceTextMuted", TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+                elseif e.kind == "ammo" then
+                    local textX = e.iconBox.x + e.iconBox.w + r.gap + 2
+                    local room = e.rect.x + e.rect.w - textX - 4
+                    Draw.Text(Fit.Text(e.name, "fontSmall", room), "fontSmall", textX, e.rect.y + e.rect.h / 2 - 1, "surfaceText", TEXT_ALIGN_LEFT, TEXT_ALIGN_BOTTOM)
+                    Draw.Text(Fit.Text("x" .. Fit.Abbreviate(e.ammo.count), "fontSmall", room), "fontSmall", textX, e.rect.y + e.rect.h / 2 + 1, "text", TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+                end
+                if not hasModel(e.model) and (e.kind == "ammo") then self:_PaintInitial(e) end
+            end
+
+            -- where a drop would land
+            if self._dropTarget == "shelf" then outline(r.panels.hot.body, "accent", 2) end
+            if self._dropTarget == "ammo" then outline(r.panels.ammo.body, "accent", 2) end
             if self._dropCell then
                 local rect = self._dropCell.side == "inv" and self:_CellRect(self._dropCell.slot) or self:_CtrRect(self._dropCell.slot)
-                if rect then corners(rect, "accent", math.max(4, math.floor(rect.w * 0.14))) end
-            end
-
-            -- the boxes of the weapons and of the ammunition: their titles, and what they are for when they are empty
-            if r.ammo.h >= r.ammoHeader then
-                Draw.Text(Fit.Text("Ammunition", "fontSmall", r.ammo.w - 12), "fontSmall", r.ammo.x + 8, r.ammo.y + r.ammoHeader / 2 + 2, "surfaceTextMuted", TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
-            end
-            if #state.ammo == 0 and r.ammo.h >= r.ammoHeader + fh + 4 then
-                Draw.Text(Fit.Text("None carried", "fontSmall", r.ammo.w - 12), "fontSmall", r.ammo.x + r.ammo.w / 2, r.ammo.y + r.ammoHeader + (r.ammo.h - r.ammoHeader) / 2, "surfaceTextMuted", TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+                if rect then outline(rect, "accent", 2) end
             end
 
             -- the count of what is carried by the mouse
@@ -675,11 +645,10 @@ function Inventory.DefinePanel(ui)
 
         -- The mouse ---------------------------------------------------------------------------------------------------------------------------------
 
-        -- What is under a point: the sort button, an entry of the weapons, of the list or of the chest, or a cell (its number).
+        -- What is under a point: an entry of the hot bar, of the ammunition or of the chest, or a cell (its number).
         _Hit = function(self, x, y)
             local r = self._rects
             if not r.grid then return nil end
-            if inside(r.sort, x, y) then return "sort" end
             for _, entry in ipairs(self._entries) do
                 if (entry.kind == "tile" or entry.kind == "ammo" or entry.kind == "ccell") and inside(entry.rect, x, y) then return entry end
             end
@@ -695,8 +664,8 @@ function Inventory.DefinePanel(ui)
             if slot then return "cell", slot end
             local cslot = self:_CtrSlotAt(x, y)
             if cslot then return "ccell", cslot end
-            if inside(r.shelf, x, y) then return "shelf" end
-            if inside(r.ammo, x, y) then return "ammo" end
+            if inside(r.panels.hot.body, x, y) then return "shelf" end
+            if inside(r.panels.ammo.body, x, y) then return "ammo" end
             return "none"
         end,
 
@@ -716,7 +685,7 @@ function Inventory.DefinePanel(ui)
             self._dropTarget = self:_Acceptable(drag, target) and target or nil
             local entry = drag.entry
             local from = (entry.kind == "cell" or entry.kind == "ccell") and entry.slot or nil
-            if (target == "cell" or target == "ccell") and entry.kind ~= "outside" then
+            if target == "cell" or target == "ccell" then
                 local side = target == "cell" and "inv" or "ctr"
                 local fromSide = entry.kind == "ccell" and "ctr" or (entry.kind == "cell" and "inv" or nil)
                 local same = fromSide == side and from == slot
@@ -786,11 +755,6 @@ function Inventory.DefinePanel(ui)
         OnMousePressed = function(self, code)
             local x, y = self:GetCursor()
             local hit = self:_Hit(x, y)
-            if hit == "sort" then
-                if code == MOUSE_LEFT then Client.Sort() end
-                return
-            end
-
             local entry
             if type(hit) == "number" then
                 for _, e in ipairs(self._entries) do
@@ -845,13 +809,16 @@ function Inventory.DefinePanel(ui)
             self:Rebuild()
         end,
 
-        -- The wheel scrolls what the mouse is over: the weapons, the ammunition, the chest, or the grid. What is under the mouse is worked out again.
+        -- The wheel scrolls what the mouse is over: the hot bar, the ammunition, the chest, or the inventory. What is under the mouse is worked
+        -- out again.
         OnMouseWheeled = function(self, delta)
             if delta == 0 then return end
             local x, y = self:GetCursor()
             local r = self._rects
             local which = "grid"
-            if inside(r.shelf, x, y) then which = "shelf" elseif inside(r.ammo, x, y) then which = "ammo" elseif r.ctr and inside(r.ctr.grid, x, y) then which = "ctr" end
+            if inside(r.panels.hot.body, x, y) then which = "shelf"
+            elseif inside(r.panels.ammo.body, x, y) then which = "ammo"
+            elseif r.panels.ctr and inside(r.panels.ctr.body, x, y) then which = "ctr" end
             self._scroll[which] = self._scroll[which] - (delta > 0 and 1 or -1)
             self:Rebuild()
             if self._drag then
@@ -897,7 +864,7 @@ function Inventory.DefinePanel(ui)
             end
         end,
 
-        -- Takes a weapon of the list in hand.
+        -- Takes a weapon of the hot bar in hand.
         _Select = function(self, class)
             local ply = LocalPlayer()
             if not IsValid(ply) then return end

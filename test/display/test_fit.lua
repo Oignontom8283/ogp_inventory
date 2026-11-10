@@ -10,27 +10,6 @@ return function(T, Mock, root, coreRoot)
     -- the width of a text as the fake game measures it: 8 pixels a letter
     local function measure(text) return #text * 8 end
 
-    T.test("a grid has the columns that leave no ragged last row, between 4 and 10, and never more than the room allows", function()
-        local F = fit()
-        T.eq(F.Columns(30, 20), 6)
-        T.eq(F.Columns(40, 20), 8)
-        T.eq(F.Columns(20, 20), 5)
-        T.eq(F.Columns(120, 20), 10, "never more than 10")
-        T.eq(F.Columns(400, 20), 10)
-        T.eq(F.Columns(30, 4), 4, "the room limits it")
-        T.eq(F.Columns(30, 1), 1, "down to one column")
-        T.eq(F.Columns(1, 20), 1, "one cell, one column")
-        T.eq(F.Columns(2, 20), 2)
-        for cells = 1, 300 do
-            for room = 1, 14 do
-                local columns = F.Columns(cells, room)
-                T.truthy(columns >= 1 and columns <= room and columns <= math.max(1, cells), "within the room: " .. cells .. " cells, room " .. room .. " -> " .. columns)
-            end
-        end
-        T.eq(F.Columns(0 / 0, 0 / 0), 1, "numbers that are not numbers")
-        T.eq(F.Columns(nil, nil), 1)
-    end)
-
     T.test("big numbers are made short", function()
         local F = fit()
         T.eq(F.Abbreviate(5), "5")

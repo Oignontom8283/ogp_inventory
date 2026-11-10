@@ -1,6 +1,6 @@
 -- Making things fit. A display must never let a model or a text stick out of its cell, whatever the size of the window, the resolution, the
 -- size of the font of the theme or the length of a name: every size here is worked out from the room there is, and every text is cut to the room
--- it has. The functions that only count (Columns, Abbreviate) know nothing about the game, so they are easy to try with any numbers.
+-- it has. The functions that only count (Abbreviate) know nothing about the game, so they are easy to try with any numbers.
 
 local Inventory = OGP.Inventory
 Inventory.Fit = Inventory.Fit or {}
@@ -13,23 +13,6 @@ function Fit.ScreenScale()
 end
 
 -- Cells ------------------------------------------------------------------------------------------------------------------------------------
-
--- How many columns a grid of `cells` cells has: the number that leaves no ragged last row (or the least), as close as possible to a grid a
--- little wider than tall, between 4 and 10 columns, and never more than `maxColumns` (the room there is).
-function Fit.Columns(cells, maxColumns)
-    local function whole(n) n = tonumber(n) or 1 if n ~= n or n == math.huge then return 1 end return math.max(1, math.floor(n)) end
-    cells, maxColumns = whole(cells), whole(maxColumns)
-    local high = math.min(10, maxColumns, cells)
-    local low = math.min(4, high)
-    local target = math.sqrt(cells * 1.4)
-    local best, bestScore = low, math.huge
-    for columns = low, high do
-        local waste = math.ceil(cells / columns) * columns - cells
-        local score = waste * 1.5 + math.abs(columns - target)
-        if score < bestScore then best, bestScore = columns, score end
-    end
-    return best
-end
 
 -- Numbers and texts ---------------------------------------------------------------------------------------------------------------------------
 

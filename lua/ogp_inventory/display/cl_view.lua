@@ -1,6 +1,6 @@
 -- The display that comes with the addon: a wide window made with OGP UI (so it follows the theme) that holds the panel of cl_panel.lua: the
 -- grid of cells with the models, the shelf of the weapons carried, the ammunition, the details of an item. An addon that brings another
--- display replaces it (see cl_display.lua). The window grows with the screen (760 x 640 at 1080 pixels high).
+-- display replaces it (see cl_display.lua). The window grows with the screen (900 x 580 at 1080 pixels high).
 
 local Inventory = OGP.Inventory
 local Display = Inventory.Display
@@ -15,7 +15,7 @@ local function build()
 
     local panel
     local window = ui.Windows.Create("ogp_inventory.window", {
-        title = "Inventory", width = px(820), height = px(640), minSize = { px(520), px(420) }, maxSize = { px(1280), px(960) },
+        title = "Inventory", width = px(900), height = px(580), minSize = { px(520), px(420) }, maxSize = { px(1280), px(960) },
         layout = "fill", layoutOptions = {},
         build = function(content) panel = ui.Create("InventoryPanel", content) end,
         OnClose = function()
@@ -27,7 +27,7 @@ local function build()
     -- With a chest open the window is wide enough for two grids; it takes its size back when the chest is closed.
     local function widen(on)
         local rect = window:GetRect()
-        local w = on and px(1180) or px(820)
+        local w = on and px(1380) or px(900)
         if rect.w == w then return end
         window:SetLimits({ minW = px(520), minH = px(420), maxW = on and px(1500) or px(1280), maxH = px(960) })
         window:SetRect({ x = rect.x - math.floor((w - rect.w) / 2), y = rect.y, w = w, h = rect.h })

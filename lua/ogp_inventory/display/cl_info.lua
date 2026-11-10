@@ -177,3 +177,45 @@ Info.Add("ogp_inventory", function(subject, info)
         info:AddHint("Drag to the inventory: put away")
     end
 end, -1000)
+
+-- The line at the top of the window ------------------------------------------------------------------------------------------------------------------
+-- Words about the player, in a strip over the panels (their money, their job...). Any addon adds its own; nothing is shown when nobody says
+-- anything:
+--   OGP.Inventory.Status.Add("my_addon", function() return "Hunger 80 %" end)
+
+Inventory.Status = Inventory.Status or {}
+local Status = Inventory.Status
+local statusProviders = {}
+
+function Status.Add(id, fn)
+    if type(id) ~= "string" or id == "" or type(fn) ~= "function" then error("OGP.Inventory.Status.Add: give an id and a function", 2) end
+    Status.Remove(id)
+    statusProviders[#statusProviders + 1] = { id = id, fn = fn }
+end
+
+function Status.Remove(id)
+    for i, provider in ipairs(statusProviders) do
+        if provider.id == id then table.remove(statusProviders, i) return true end
+    end
+    return false
+end
+
+-- What the providers say, one after the other.
+function Status.Text()
+    local words = {}
+    for _, provider in ipairs(statusProviders) do
+        local ok, text = pcall(provider.fn)
+        if ok and type(text) == "string" and text ~= "" then words[#words + 1] = text end
+    end
+    return table.concat(words, "     ")
+end
+
+-- DarkRP's money, when the game mode has it.
+Status.Add("ogp_inventory.money", function()
+    local ply = LocalPlayer and LocalPlayer()
+    if not ply or not IsValid(ply) or not ply.getDarkRPVar then return nil end
+    local money = ply:getDarkRPVar("money")
+    if type(money) ~= "number" then return nil end
+    if DarkRP and DarkRP.formatMoney then return DarkRP.formatMoney(money) end
+    return "$" .. money
+end)
