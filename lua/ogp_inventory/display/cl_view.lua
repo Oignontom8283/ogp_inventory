@@ -15,7 +15,7 @@ local function build()
 
     local panel
     local window = ui.Windows.Create("ogp_inventory.window", {
-        title = "Inventory", width = px(760), height = px(640), minSize = { px(520), px(420) }, maxSize = { px(1280), px(960) },
+        title = "Inventory", width = px(820), height = px(640), minSize = { px(520), px(420) }, maxSize = { px(1280), px(960) },
         layout = "fill", layoutOptions = {},
         build = function(content) panel = ui.Create("InventoryPanel", content) end,
         OnClose = function()
@@ -27,7 +27,7 @@ local function build()
     -- With a chest open the window is wide enough for two grids; it takes its size back when the chest is closed.
     local function widen(on)
         local rect = window:GetRect()
-        local w = on and px(1240) or px(760)
+        local w = on and px(1180) or px(820)
         if rect.w == w then return end
         window:SetLimits({ minW = px(520), minH = px(420), maxW = on and px(1500) or px(1280), maxH = px(960) })
         window:SetRect({ x = rect.x - math.floor((w - rect.w) / 2), y = rect.y, w = w, h = rect.h })

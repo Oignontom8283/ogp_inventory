@@ -90,6 +90,10 @@ return function(T, Mock, root, coreRoot)
         local function walk(panel)
             for _, child in ipairs(panel:GetChildren()) do
                 if (child.ComponentName == "Paragraph" or child.ComponentName == "Tag") and child:GetText() ~= "" then texts[#texts + 1] = child:GetText() end
+                if child.ComponentName == "Stat" then
+                    texts[#texts + 1] = child:GetLabel()
+                    texts[#texts + 1] = child:GetValue()
+                end
                 walk(child)
             end
         end
@@ -320,39 +324,42 @@ return function(T, Mock, root, coreRoot)
 
     -- The shelf ---------------------------------------------------------------------------------------------------------------------------------
 
-    T.test("the weapons are a column of cards that fills the width of the left column, as many as there are, and it scrolls by cards", function()
+    T.test("the weapons are the hotbar: square slots one under the other at the left, a few empty ones after them, and it scrolls by slots", function()
         local _, _, client, _, _, panel, C = opened()
         panel:SetSize(900, 600)
         crowded(C, { items = 5, weapons = 3, ammo = 1 })
         panel:Rebuild()
         local r = panel._rects
         T.eq(r.weaponRows, 3)
-        T.truthy(r.shelf.x + r.shelf.w <= r.grid.x, "the column is left of the grid")
-        T.truthy(r.shelf.w <= 900 * 0.4)
-        local previous
+        T.truthy(r.shelf.x + r.shelf.w <= r.grid.x, "the hotbar is left of the inventory")
+        T.truthy(r.grid.x + r.grid.w <= r.ammo.x, "and the ammunition right of it")
+        local previous, tiles, empties = nil, 0, 0
         for _, e in ipairs(panel._entries) do
-            if e.kind == "tile" then
-                T.eq(e.rect.w, r.cardW, "all cards are as wide")
-                T.truthy(e.rect.x >= r.shelf.x and e.rect.x + e.rect.w <= r.shelf.x + r.shelf.w, "a card is inside the column")
-                T.truthy(e.rect.y >= r.shelf.y and e.rect.y + e.rect.h <= r.shelf.y + r.shelf.h, "and inside its height")
+            if e.kind == "tile" or e.kind == "hempty" then
+                T.eq(e.rect.w, e.rect.h, "a slot is square")
+                T.eq(e.rect.w, r.slot, "all the same")
+                T.truthy(e.rect.y + e.rect.h <= r.shelf.y + r.shelf.h, "inside the height")
                 if previous then T.truthy(e.rect.y > previous.rect.y, "one under the other") end
                 previous = e
+                if e.kind == "tile" then tiles = tiles + 1 else empties = empties + 1 end
             end
         end
+        T.eq(tiles, 3)
+        T.eq(empties, 3, "empty slots up to six, so that it reads as a bar")
 
         crowded(C, { items = 5, weapons = 400, ammo = 1 })
         panel:Rebuild()
         r = panel._rects
-        T.truthy(r.weaponRows > r.shelfLines, "more cards than can be seen: " .. r.weaponRows .. " > " .. r.shelfLines)
+        T.truthy(r.weaponRows > r.shelfLines, "more weapons than slots: " .. r.weaponRows .. " > " .. r.shelfLines)
         local first = entryOf(panel, "tile").weapon.class
         local x, y = center(r.shelf)
         hover(client, panel, x, y)
         panel:OnMouseWheeled(-1)
-        T.eq(panel._scroll.shelf, 1, "the wheel over the weapons scrolls them")
-        T.eq(panel._scroll.grid, 0, "and not the grid")
+        T.eq(panel._scroll.shelf, 1, "the wheel over the hotbar scrolls it")
+        T.eq(panel._scroll.grid, 0, "and not the inventory")
         T.truthy(entryOf(panel, "tile").weapon.class ~= first, "other weapons are seen")
         for _ = 1, 1000 do panel:OnMouseWheeled(-1) end
-        T.truthy(panel._scroll.shelf <= r.weaponRows - r.shelfLines, "not past the last card")
+        T.truthy(panel._scroll.shelf <= r.weaponRows - r.shelfLines, "not past the last weapon")
         for _ = 1, 1000 do panel:OnMouseWheeled(1) end
         T.eq(panel._scroll.shelf, 0, "nor above the first")
     end)
@@ -413,7 +420,7 @@ return function(T, Mock, root, coreRoot)
         end
         local without = outlines()
         ply.activeWeapon = ply:GetWeapon("weapon_smg1")
-        T.eq(outlines(), without + 1, "one more frame: the weapon in the hand")
+        T.eq(outlines(), without + 2, "a double frame: the weapon in the hand")
 
         local tile = entryOf(panel, "tile", function(e) return e.weapon.class == "weapon_pistol" end)
         local cx, cy = center(tile.rect)
@@ -595,7 +602,8 @@ return function(T, Mock, root, coreRoot)
         T.truthy(shown, "the crates tell about themselves")
         local joined = table.concat(texts, "|")
         T.contains(joined, "crate")
-        T.contains(joined, "Stack 5/64")
+        T.contains("|" .. joined .. "|", "|Quantity|5|Stack|64|", "the figures")
+        T.contains(joined, "Right click: Place", "and what the keys do")
         panel:OnCursorExited()
         T.falsy((tooltip(world, client)), "it goes with the mouse")
 
@@ -637,11 +645,17 @@ return function(T, Mock, root, coreRoot)
         T.falsy(joined:find("Second description", 1, true))
         T.contains(joined, "|Heavy|")
         T.contains(joined, "|Flammable|")
-        T.contains(joined, "|Stack 5/64|", "and the tags of the addon itself")
+        T.contains(joined, "|Quantity|5|", "and the figures of the addon itself")
         local woods = select(2, joined:gsub("|Wooden|", "|"))
         T.eq(woods, 1, "the same tag once")
         local progress = false
-        for _, child in ipairs(tip:GetChildren()) do if child.ComponentName == "Progress" then progress = true end end
+        local function look(p)
+            for _, child in ipairs(p:GetChildren()) do
+                if child.ComponentName == "Progress" then progress = true end
+                look(child)
+            end
+        end
+        look(tip)
         T.truthy(progress, "any component can be added")
 
         -- an addon that fails does not break the tooltip; one that is taken away is gone
@@ -702,12 +716,12 @@ return function(T, Mock, root, coreRoot)
         local tx2, ty2 = center(tile.rect)
         hover(client, panel, tx2, ty2)
         local _, texts = tooltip(world, client)
-        T.contains("|" .. table.concat(texts, "|") .. "|", "|Key ")
+        T.contains("|" .. table.concat(texts, "|") .. "|", "|Key|")
         local row = entryOf(panel, "ammo")
         local ax, ay = center(row.rect)
         hover(client, panel, ax, ay)
         _, texts = tooltip(world, client)
-        T.contains(table.concat(texts, "|"), "carried")
+        T.contains(table.concat(texts, "|"), "Carried")
     end)
 
     T.test("the wheel scrolls the grid when the mouse is over it, the ammunition list when it is over that, and stops at the ends", function()
@@ -1251,6 +1265,6 @@ return function(T, Mock, root, coreRoot)
         local shown, texts = tooltip(world, client)
         T.truthy(shown)
         T.contains("|" .. table.concat(texts, "|") .. "|", "|brick|")
-        T.contains("|" .. table.concat(texts, "|") .. "|", "|Stack 8/64|")
+        T.contains("|" .. table.concat(texts, "|") .. "|", "|Quantity|8|Stack|64|")
     end)
 end

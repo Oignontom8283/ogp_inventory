@@ -3,6 +3,8 @@
 --
 --   OGP.Inventory.Info.Add("my_food", function(subject, info)
 --       if subject.class == "my_food" then
+--           info:AddStat("Hunger", "+20", "success")                 -- a line of figures: name left, value right (a name once)
+--           info:AddHint("Double click: eat")                         -- what the keys do, at the foot
 --           info:AddTag("Hunger +20", "success")                 -- tags of every provider are put together (the same text once)
 --           info:SetDescription("Fresh bread.")                   -- title, subtitle, description, model: the first provider that sets one wins
 --           info:AddExtra(function(content) OGP.UI.Create("Progress", content, { Value = 0.2 }) end)   -- any component, put together too
@@ -66,6 +68,7 @@ end
 function Builder:SetTitle(value) if self.spec.title == nil then self.spec.title = text(value) end end
 function Builder:SetSubtitle(value) if self.spec.subtitle == nil then self.spec.subtitle = text(value) end end
 function Builder:SetDescription(value) if self.spec.description == nil then self.spec.description = text(value) end end
+function Builder:SetAccent(role) if self.spec.accent == nil and type(role) == "string" then self.spec.accent = role end end
 function Builder:SetModel(value) if self.spec.model == nil and type(value) == "string" and value ~= "" then self.spec.model = value end end
 
 -- A tag: a word, and how it looks (default, accent, success, warning, danger). The same word is shown once.
@@ -74,6 +77,22 @@ function Builder:AddTag(word, style)
     if not word or self.seen[word] then return end
     self.seen[word] = true
     self.spec.tags[#self.spec.tags + 1] = { word, style or "default" }
+end
+
+-- A line of figures: a name, its value, and how it looks. The same name is shown once (the first provider's).
+function Builder:AddStat(label, value, style)
+    label = text(label)
+    if not label or self.seenStat[label] then return end
+    self.seenStat[label] = true
+    self.spec.stats[#self.spec.stats + 1] = { label, tostring(value == nil and "" or value), style or "default" }
+end
+
+-- What a key does with this ("Double click: eat"), small, at the foot. The same text once.
+function Builder:AddHint(hint)
+    hint = text(hint)
+    if not hint or self.seenHint[hint] then return end
+    self.seenHint[hint] = true
+    self.spec.hints[#self.spec.hints + 1] = hint
 end
 
 -- Any component under the rest: `fn(content)` creates it in `content` (OGP.UI.Create("Progress", content, {...})).
@@ -85,7 +104,7 @@ local warned = {}
 
 -- The tooltip's description of a subject, from every provider.
 function Info.Build(subject)
-    local builder = setmetatable({ spec = { tags = {} }, seen = {}, extras = {} }, Builder)
+    local builder = setmetatable({ spec = { tags = {}, stats = {}, hints = {} }, seen = {}, seenStat = {}, seenHint = {}, extras = {} }, Builder)
     for _, provider in ipairs(providers) do
         local ok, err = pcall(provider.fn, subject, builder)
         if not ok and not warned[provider.id] then
@@ -104,6 +123,8 @@ function Info.Build(subject)
         end
     end
     if #spec.tags == 0 then spec.tags = nil end
+    if #spec.stats == 0 then spec.stats = nil end
+    if #spec.hints == 0 then spec.hints = nil end
     return spec
 end
 
@@ -116,9 +137,13 @@ local function categoryName(id)
     return id
 end
 
+local CATEGORY_ROLE = { weapons = "danger", ammo = "warning", consumables = "success", props = "accent" }
+
 Info.Add("ogp_inventory", function(subject, info)
     info:SetTitle(subject.name)
     info:SetModel(subject.model)
+    info:SetAccent(CATEGORY_ROLE[subject.category] or "accent")
+    local chest = Inventory.Client.GetState().container ~= nil
     if subject.kind == "item" then
         info:SetSubtitle(categoryName(subject.category))
         local item = subject.item or {}
@@ -128,16 +153,27 @@ Info.Add("ogp_inventory", function(subject, info)
                 if type(tag) == "table" then info:AddTag(tag[1], tag[2]) else info:AddTag(tag) end
             end
         end
-        if (subject.max or 1) > 1 then info:AddTag("Stack " .. subject.count .. "/" .. math.min(subject.max, 99999), "default") end
+        info:AddStat("Quantity", subject.count)
+        if (subject.max or 1) > 1 then info:AddStat("Stack", math.min(subject.max, 99999)) end
+        if subject.chest then
+            info:AddHint("Double click: take")
+        else
+            for _, action in ipairs(item.actions or {}) do info:AddHint("Right click: " .. action.label) end
+            if chest then info:AddHint("Double click: put in the chest") end
+        end
+        info:AddHint("Drag: move  -  Ctrl: one  -  Right drag: half")
     elseif subject.kind == "weapon" then
         info:SetSubtitle("Weapon")
         info:SetDescription(subject.class)
         local weapon = subject.weapon or {}
         local slot = tonumber(weapon.slot)
-        if slot and slot == slot and slot >= 0 and slot <= 99 then info:AddTag("Key " .. (math.floor(slot) + 1), "accent") end
+        if slot and slot == slot and slot >= 0 and slot <= 99 then info:AddStat("Key", math.floor(slot) + 1, "accent") end
         if subject.active then info:AddTag("In hand", "success") end
+        info:AddHint("Click: take in hand")
+        info:AddHint("Drag to the inventory: put away")
     elseif subject.kind == "ammo" then
         info:SetSubtitle("Ammunition")
-        info:AddTag(subject.count .. " carried", "default")
+        info:AddStat("Carried", subject.count)
+        info:AddHint("Drag to the inventory: put away")
     end
 end, -1000)
