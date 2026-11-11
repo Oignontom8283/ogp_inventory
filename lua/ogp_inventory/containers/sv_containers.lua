@@ -169,6 +169,19 @@ local function publish(ent)
 end
 Containers.Publish = publish
 
+Containers.CleanItems = cleanItems
+
+-- Keeps a container under a key (its contents then survive a restart, and the removal of the entity), or lets that go (nil).
+function Containers.SetKey(ent, key)
+    local store = Containers.Get(ent)
+    if not store then return false end
+    if store.key and not key then kept[store.key] = nil end
+    ent.OGPContainerKey = key and tostring(key) or nil
+    store.key = ent.OGPContainerKey
+    if store.key then scheduleSave() end
+    return true
+end
+
 local function changed(ent)
     local store = stores[ent]
     publish(ent)

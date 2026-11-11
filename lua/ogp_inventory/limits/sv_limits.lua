@@ -48,6 +48,9 @@ Config.Add("inventory_per_job", false, "Each job has an inventory of its own: ch
 Config.Add("clear_on_job_change", false, "The inventory is emptied when the player changes job (when inventory_per_job is off)",
     { category = "keeping" })
 
+Config.Add("permanent_moves", false, "A permanent container: false = it always comes back to the place it was made permanent at; true = it comes back where it was last frozen with the physgun",
+    { category = "containers" })
+
 Config.Add("container_distance", 150, "How far from a chest a player can be to open it (and to keep it open)",
     { category = "containers", min = 10, max = 2000 })
 Config.Add("container_cells", 20, "How many cells the chest that comes with the addon (ogp_chest) has",

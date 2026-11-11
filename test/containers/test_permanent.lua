@@ -1,0 +1,138 @@
+return function(T, Mock, root, coreRoot)
+    local setupFor = require("setup")
+    local setup = setupFor(Mock, root, coreRoot)
+
+    local FILE = "ogp_inventory/permanent/gm_test.json"
+
+    local function with()
+        local world, server, client, ply, Inv = setup({ ui = true })
+        world.validClasses.ogp_ct_basic = true
+        local ent = server.env.ents.Create("ogp_ct_basic")
+        ent:SetModel("models/x.mdl")
+        ent:SetPos(server.env.Vector(60, 0, 0))
+        ent:Spawn()
+        local function brick(count)
+            return Inv.NewItem(Inv.GetHandler("ogp_inventory.prop"), "brick", {}, { model = "models/brick.mdl", count = count, weight = 1 })
+        end
+        return world, server, ply, Inv, ent, brick
+    end
+
+    T.test("what a container holds is stored on the entity for the duplicator, and put back when a copy appears", function()
+        local world, server, ply, Inv, ent, brick = with()
+        local stored = {}
+        server.env.duplicator = { StoreEntityModifier = function(e, name, data) stored[name] = data end }
+        Inv.AddTo(Inv.Containers.Get(ent).holder, brick(7), 2)
+        local data = stored.OGPInventoryContainer
+        T.truthy(data, "stored at each change")
+        T.eq(data.items[1].count, 7)
+        T.eq(data.items[1].slot, 2)
+
+        -- a copy: a container of the same kind that is given the stored contents
+        local copy = server.env.ents.Create("ogp_ct_basic")
+        copy:SetModel("models/x.mdl")
+        copy:Spawn()
+        T.eq(#Inv.Containers.Items(copy), 0)
+        T.truthy(Inv.Containers.Restore(copy, data))
+        T.eq(#Inv.Containers.Items(copy), 1)
+        T.eq(Inv.Containers.Items(copy)[1].count, 7)
+        T.eq(Inv.Containers.Items(copy)[1].slot, 2)
+        T.eq(copy:GetNW2Int("OGPInv.Used"), 1, "and its card says so")
+    end)
+
+    T.test("a permanent container is recorded for the map, keeps its contents, and comes back after a cleanup where it was, frozen as it was", function()
+        local world, server, ply, Inv, ent, brick = with()
+        local P = Inv.Containers.Permanent
+        ent:GetPhysicsObject():EnableMotion(false)
+        ent:SetPos(server.env.Vector(10, 20, 30))
+        Inv.AddTo(Inv.Containers.Get(ent).holder, brick(5), 3)
+        T.truthy(P.Set(ent, true))
+        T.truthy(P.Is(ent))
+        T.eq(ent:GetNW2Bool("OGPInv.Permanent"), true, "the card says it")
+        T.eq(#P.List(), 1)
+        T.eq(P.List()[1].frozen, true)
+        T.truthy(server.files[FILE], "written for the map")
+
+        -- a cleanup removes everything
+        world:Flush()
+        server.env.hook.Run("EntityRemoved", ent)
+        ent:Remove()
+        T.eq(P.Respawn(), 1, "one comes back")
+        local back
+        for _, e in ipairs(server.env.ents.FindByClass("ogp_ct_basic")) do back = e end
+        T.truthy(back and back ~= ent, "a new entity")
+        T.eq(back:GetPos().x, 10)
+        T.eq(back:GetPos().z, 30)
+        T.eq(back:GetPhysicsObject():IsMotionEnabled(), false, "frozen as it was")
+        T.eq(#Inv.Containers.Items(back), 1, "the contents are back")
+        T.eq(Inv.Containers.Items(back)[1].count, 5)
+        T.eq(Inv.Containers.Items(back)[1].slot, 3)
+        T.eq(P.Respawn(), 0, "nothing more while it is there")
+    end)
+
+    T.test("a permanent container is made again after the server restarts: its record is read from the file", function()
+        local world, server, ply, Inv, ent, brick = with()
+        local P = Inv.Containers.Permanent
+        ent:SetPos(server.env.Vector(1, 2, 3))
+        Inv.AddTo(Inv.Containers.Get(ent).holder, brick(4), 1)
+        P.Set(ent, true)
+        server.env.hook.Run("ShutDown")
+
+        local world2 = Mock.NewWorld(coreRoot)
+        world2:AddAddon(root, "ogp_inventory")
+        local server2 = world2:NewServer()
+        server2.files, server2.dirs = server.files, server.dirs
+        require("fakes").server(world2, server2.env)
+        world2.validClasses.ogp_ct_basic = true
+        server2:Boot() -- InitPostEntity runs: the container appears
+        local Inv2 = server2.env.OGP.Inventory
+        local found
+        for _, e in ipairs(server2.env.ents.FindByClass("ogp_ct_basic")) do found = e end
+        T.truthy(found, "it appeared by itself when the map started")
+        T.eq(found:GetPos().x, 1)
+        T.eq(#Inv2.Containers.Items(found), 1, "with what it held")
+        T.eq(Inv2.Containers.Items(found)[1].count, 4)
+    end)
+
+    T.test("a container that is no longer permanent is forgotten: no record, no contents kept, not made again", function()
+        local world, server, ply, Inv, ent = with()
+        local P = Inv.Containers.Permanent
+        P.Set(ent, true)
+        T.truthy(P.Set(ent, false))
+        T.falsy(P.Is(ent))
+        T.eq(#P.List(), 0)
+        T.eq(ent:GetNW2Bool("OGPInv.Permanent"), false)
+        T.eq(P.Respawn(), 0)
+        T.falsy(P.Set(server.env.ents.Create("prop_physics"), true), "a prop that is not a container cannot")
+    end)
+
+    T.test("where it comes back: at the place it was made permanent at, or where it was last frozen when the setting says so", function()
+        local world, server, ply, Inv, ent = with()
+        local P = Inv.Containers.Permanent
+        P.Set(ent, true)
+        ent:SetPos(server.env.Vector(500, 0, 0))
+        server.env.hook.Run("OnPhysgunFreeze", nil, nil, ent)
+        world.time = world.time + 1
+        world:Flush()
+        T.eq(P.List()[1].pos.x, 60, "left where it was made permanent")
+        Inv.Config.permanent_moves = true
+        server.env.hook.Run("OnPhysgunFreeze", nil, nil, ent)
+        world:Flush()
+        T.eq(P.List()[1].pos.x, 500, "it follows where it was frozen")
+        ent:SetPos(server.env.Vector(7, 0, 0))
+        T.truthy(P.Update(ent), "or where it is, on request")
+        T.eq(P.List()[1].pos.x, 7)
+    end)
+
+    T.test("who may make a container permanent: an admin or its owner, unless a hook says otherwise", function()
+        local world, server, ply, Inv, ent = with()
+        local P = Inv.Containers.Permanent
+        local stranger = { IsValid = function() return true end, IsAdmin = function() return false end }
+        local admin = { IsValid = function() return true end, IsAdmin = function() return true end }
+        T.falsy(P.CanManage(stranger, ent))
+        T.truthy(P.CanManage(admin, ent))
+        ent.CPPIGetOwner = function() return stranger end
+        T.truthy(P.CanManage(stranger, ent), "its owner")
+        server.env.hook.Add("OGPInventory.CanMakePermanent", "test", function() return false end)
+        T.falsy(P.CanManage(admin, ent), "a hook refuses")
+    end)
+end

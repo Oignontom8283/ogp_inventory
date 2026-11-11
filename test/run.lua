@@ -21,6 +21,7 @@ local suites = {
     "inventory/test_net",
     "containers/test_containers",
     "containers/test_types",
+    "containers/test_permanent",
     "display/test_fit",
     "display/test_display",
     "display/test_panel",
