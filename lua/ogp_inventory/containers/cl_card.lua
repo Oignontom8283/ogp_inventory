@@ -1,12 +1,19 @@
--- The card of a chest in the world: looking at one (close enough to open it), a card over it says its name, whose it is, how full it is, what it
--- is, and whether it is locked. What it says is set on the entity by the server (containers/sv_containers.lua, publish); it is drawn with the
--- inventory's own look (display/cl_skin.lua). Not shown while the inventory window is open.
+-- The card of a container in the world, as the Supply Storage Mod draws it: looking at one (close enough to open it), a plate at its center says
+-- its name, whose it is, how full it is, what it is, and whether it is locked; its outline glows (white when looked at, red when someone else has
+-- it open, green when it is yours). What it says is set on the entity by the server (containers/sv_containers.lua, publish). Not shown while the
+-- inventory window is open.
 
 local Inventory = OGP.Inventory
 Inventory.ContainerCard = Inventory.ContainerCard or {}
 local Card = Inventory.ContainerCard
 
 local LOOK = 4096
+local WIDTH = 205 -- the room of the words, as the mod has it
+local TITLE, SMALL = "TargetID", "HudSelectionText"
+
+local WHITE, GRAY = Color(230, 230, 230), Color(150, 150, 150)
+local PINK, YELLOW, CYAN, GREEN = Color(250, 0, 250), Color(250, 250, 50), Color(50, 250, 250), Color(50, 250, 50)
+local OUTER, INNER = Color(30, 30, 30), Color(60, 60, 60)
 
 -- The chest the player looks at, close enough to open it. nil: none.
 function Card.Target()
@@ -31,6 +38,9 @@ function Card.Spec(ent)
         cells = math.max(1, ent:GetNW2Int("OGPInv.Cells", 1)),
         description = ent:GetNW2String("OGPInv.Desc", ""),
         locked = ent:GetNW2Bool("OGPInv.Locked", false),
+        noInput = ent:GetNW2Bool("OGPInv.NoInput", false),
+        consumable = ent:GetNW2Bool("OGPInv.Consumable", false),
+        permanent = ent:GetNW2Bool("OGPInv.Permanent", false),
     }
 end
 
@@ -39,64 +49,84 @@ local function windowOpen()
     return IsValid(window) and window:IsVisible()
 end
 
--- Draws the card of `spec` with its bottom middle at x, y (kept on the screen). Returns its rectangle.
-function Card.Draw(spec, x, y)
-    local Skin, Fit = Inventory.Skin, Inventory.Fit
-    if not Skin or not Fit then return nil end
-    local P = Skin.Palette
-    local function px(n) return math.max(1, math.floor(n * Fit.ScreenScale() + 0.5)) end
-    local w, pad = px(240), px(12)
-    local titleFont, lineFont, valueFont = Skin.Font(px(15.5), 700), Skin.Font(px(11.5), 500), Skin.Font(px(12), 700)
-    local tagFont = Skin.Font(px(9), 700)
-    local lines = {}
+-- The lines of a card: { text, font, color }, a blank line being { "" }.
+function Card.Lines(spec)
+    local lines = { { spec.title, TITLE, WHITE } }
+    if spec.owner then lines[#lines + 1] = { "Owner: " .. spec.owner, SMALL, GRAY } end
+    lines[#lines + 1] = { "Storage: " .. spec.used .. "/" .. spec.cells, SMALL, GRAY }
+    if spec.permanent then lines[#lines + 1] = { "Permanent", SMALL, GRAY } end
+    lines[#lines + 1] = { "" }
     if spec.description ~= "" then
-        lines = Fit.Wrap(spec.description, nil, w - 2 * pad, 3, function(t) return (Skin.Measure(lineFont, t)) end)
+        surface.SetFont(SMALL)
+        local measure = function(text) return (surface.GetTextSize(text)) end
+        for _, line in ipairs(Inventory.Fit.Wrap(spec.description, nil, WIDTH, 6, measure)) do lines[#lines + 1] = { line, SMALL, WHITE } end
     end
-    local h = px(14) + px(20) + (spec.owner and px(16) or 0) + px(10) + px(20) + px(8) + #lines * px(16) + (#lines > 0 and px(8) or 0) + px(16) + px(12)
-    local left = math.max(0, math.min(math.floor(x - w / 2), ScrW() - w))
-    local top = math.max(0, math.min(math.floor(y - h), ScrH() - h))
+    if spec.consumable then
+        lines[#lines + 1] = { "" }
+        lines[#lines + 1] = { "Consumable", SMALL, PINK }
+    elseif spec.noInput then
+        lines[#lines + 1] = { "" }
+        lines[#lines + 1] = { "No Input", SMALL, YELLOW }
+    else
+        lines[#lines + 1] = { "" }
+    end
+    lines[#lines + 1] = spec.locked and { "Locked", SMALL, CYAN } or { "Unlocked", SMALL, GREEN }
+    return lines
+end
 
-    Skin.Plate(left, top, w, h, px(8), P.panel, P.edge, 2)
-    draw.RoundedBoxEx(px(6), left + 2, top + 2, w - 4, px(3), P.success, true, true, false, false)
-    local cy = top + px(14)
-    Skin.Text(Skin.Fit(spec.title, titleFont, w - 2 * pad), titleFont, left + pad, cy + px(10), P.text, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER, true)
-    cy = cy + px(20)
-    if spec.owner then
-        Skin.Text(Skin.Fit("Owner: " .. spec.owner, lineFont, w - 2 * pad), lineFont, left + pad, cy + px(8), P.muted, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER, true)
-        cy = cy + px(16)
+-- Draws the card of `spec` with its words starting at x, y (the plate is a little larger, as in the mod). Returns its rectangle.
+function Card.Draw(spec, x, y)
+    local lines = Card.Lines(spec)
+    local height = 0
+    for _, line in ipairs(lines) do
+        surface.SetFont(line[2] or SMALL)
+        local _, h = surface.GetTextSize("A")
+        line.h = h
+        height = height + h
     end
-    cy = cy + px(10)
-    -- how full: the words, then a bar
-    local storage = spec.used .. "/" .. spec.cells
-    Skin.Text("Storage", lineFont, left + pad, cy + px(7), P.muted, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER, true)
-    Skin.Text(storage, valueFont, left + w - pad, cy + px(7), P.text, TEXT_ALIGN_RIGHT, TEXT_ALIGN_CENTER, true)
-    local barY, barW, barH = cy + px(15), w - 2 * pad, px(4)
-    draw.RoundedBox(math.floor(barH / 2), left + pad, barY, barW, barH, P.well)
-    local fill = math.floor(barW * math.min(1, spec.used / spec.cells))
-    if fill > 0 then draw.RoundedBox(math.floor(barH / 2), left + pad, barY, math.max(barH, fill), barH, spec.used >= spec.cells and P.warning or P.success) end
-    cy = cy + px(20) + px(8)
-    for i, line in ipairs(lines) do
-        Skin.Text(line, lineFont, left + pad, cy + (i - 1) * px(16) + px(8), P.muted, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER, true)
+    draw.RoundedBoxEx(12, x - 8, y - 8, 210, height + 18, OUTER, true, false, false, true)
+    draw.RoundedBoxEx(12, x - 6, y - 6, 206, height + 14, INNER, true, false, false, true)
+    local cy = y
+    for _, line in ipairs(lines) do
+        if line[1] ~= "" then draw.SimpleText(line[1], line[2], x, cy, line[3], TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP) end
+        cy = cy + line.h
     end
-    if #lines > 0 then cy = cy + #lines * px(16) + px(8) end
-    -- locked or not
-    local word = spec.locked and "LOCKED" or "UNLOCKED"
-    local c = spec.locked and P.danger or P.success
-    local tw = Skin.Measure(tagFont, word) + px(14)
-    draw.RoundedBox(px(3), left + pad, cy, tw, px(16), P.head)
-    surface.SetDrawColor(c.r, c.g, c.b, 255)
-    surface.DrawRect(left + pad, cy, 2, px(16))
-    Skin.Text(word, tagFont, left + pad + tw / 2 + 1, cy + px(8), c, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
-    return { x = left, y = top, w = w, h = h }
+    return { x = x - 8, y = y - 8, w = 210, h = height + 18 }
 end
 
 hook.Add("HUDPaint", "OGPInventory.ContainerCard", function()
     if windowOpen() then return end
     local ent = Card.Target()
     if not ent then return end
-    local top = ent:GetPos() + Vector(0, 0, ent:OBBMaxs().z + 8)
-    local screen = top:ToScreen()
+    local screen = ent:WorldSpaceCenter():ToScreen()
     if not screen or screen.visible == false then return end
-    local ok, err = pcall(Card.Draw, Card.Spec(ent), screen.x, screen.y - 6)
+    local ok, err = pcall(Card.Draw, Card.Spec(ent), math.Round(screen.x), math.Round(screen.y))
     if not ok then ErrorNoHalt("[OGP Inventory] the card of a chest failed: " .. tostring(err) .. "\n") end
+end)
+
+-- The glow: white on the chest looked at, red on one that someone else has open, green on the one the player has open.
+hook.Add("PreDrawHalos", "OGPInventory.ContainerHalo", function()
+    if not (halo and halo.Add) then return end
+    local ply = LocalPlayer()
+    if not IsValid(ply) then return end
+    local looked = (not windowOpen()) and Card.Target() or nil
+    for _, ent in ipairs(ents.FindByClass("ogp_ct_*")) do
+        if IsValid(ent) and ent.GetNW2Entity then
+            local user = ent:GetNW2Entity("OGPInv.User")
+            if IsValid(user) then
+                halo.Add({ ent }, user == ply and Color(0, 255, 0) or Color(255, 0, 0), 2, 2, 1, true, true)
+            elseif ent == looked then
+                halo.Add({ ent }, Color(255, 255, 255), 2, 2, 1, true, true)
+            end
+        end
+    end
+end)
+
+-- The key that opened a chest closes it: the use key, with the window open on one.
+hook.Add("PlayerBindPress", "OGPInventory.ContainerUseKey", function(_, bind, pressed)
+    if not pressed or type(bind) ~= "string" or not string.find(bind, "+use", 1, true) then return end
+    local Client = Inventory.Client
+    if not (Client and Client.GetState().container) or not windowOpen() then return end
+    if Inventory.Display and Inventory.Display.Close then Inventory.Display.Close() end
+    return true
 end)
