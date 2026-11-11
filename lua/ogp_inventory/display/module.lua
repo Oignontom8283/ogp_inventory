@@ -6,6 +6,7 @@ return {
     "cl_skin.lua",
     "cl_bust.lua",
     "cl_tabs.lua",
+    "cl_card.lua",
     "cl_panel.lua",
     "cl_view.lua",
 }

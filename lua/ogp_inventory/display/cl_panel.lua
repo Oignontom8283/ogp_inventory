@@ -90,6 +90,7 @@ end
 function Inventory.DefinePanel(ui)
     if ui.Components.Exists("InventoryPanel") then return end
     if Inventory.DefineBust then Inventory.DefineBust(ui) end
+    if Inventory.DefineCard then Inventory.DefineCard(ui) end
     local Theme, Components, Draw = ui.Theme, ui.Components, ui.Draw
 
     local function textHeight(token)
@@ -157,10 +158,7 @@ function Inventory.DefinePanel(ui)
     local COIN = Material and Material("icon16/coins.png") or nil
 
     -- colors that do not change: made once, not at every frame
-    local C_FRAME, C_SHADE = Color(0, 0, 0, 235), Color(0, 0, 0, 153)
-    local C_GLASS, C_GLASS_EDGE, C_GLASS_SHADE = Color(255, 255, 255, 19), Color(255, 255, 255, 41), Color(0, 0, 0, 51)
-    local C_HOLLOW, C_HOLLOW_EDGE = Color(0, 0, 0, 77), Color(255, 255, 255, 36)
-    local C_INFO_EDGE, C_THUMB, C_HAND = Color(0, 0, 0, 115), Color(255, 255, 255, 70), Color(127, 174, 82, 64)
+    local C_FRAME = Color(0, 0, 0, 235)
 
     Components.Register("InventoryPanel", {
         base = "Base",
@@ -180,15 +178,15 @@ function Inventory.DefinePanel(ui)
         _InfoBlock = function(self, rect, kind, subject, px)
             local data = Inventory.Header.Build(kind, subject)
             local block = { rect = rect, kind = kind, data = data }
-            local pad = px(7)
+            local pad = px(4)
             local size = math.max(1, rect.h - 2 * pad)
-            block.icon = { x = rect.x + pad, y = rect.y + pad, w = size, h = size }
+            block.icon = { x = rect.x + px(6), y = rect.y + pad, w = size, h = size }
             block.chipFont = Skin.Font(px(11.5), 600)
-            block.titleFont = Skin.Font(px(15.5), 700)
+            block.titleFont = Skin.Font(px(16.5), 700)
             block.subFont = Skin.Font(px(11.5), 500)
             local chipH = math.min(px(24), math.max(1, rect.h - 2 * px(4)))
             local cx = rect.x + rect.w - px(10)
-            block.textX = rect.x + px(54)
+            block.textX = block.icon.x + block.icon.w + px(10)
             block.chips = {}
             for _, chip in ipairs(data.chips) do
                 local tw = Skin.Measure(block.chipFont, chip.text)
@@ -378,12 +376,10 @@ function Inventory.DefinePanel(ui)
             return slot
         end,
 
-        -- The icon of a cell: between the band of the number and the band of the name, centered.
+        -- The icon of a cell: the box the storage windows of the Workshop give it, the cell less a margin of 10/79 of its side (the number,
+        -- the count and the name are drawn over it).
         _CellIconBox = function(self, rect)
-            local r = self._rects
-            local size = math.max(1, rect.h - r.topBand - (r.nameBand > 0 and (r.nameBand + r.frame) or r.frame) - 2)
-            size = math.min(size, rect.w - 2 * r.frame)
-            return { x = rect.x + math.floor((rect.w - size) / 2), y = rect.y + r.topBand + 1, w = size, h = size }
+            return square(rect.x, rect.y, rect.w, rect.h, math.max(2, math.floor(rect.w * 10 / 79 + 0.5)))
         end,
 
         -- The things drawn and touched: the items of the grids, the weapons, the ammunition. Made again when the state, the size or a scroll
@@ -407,7 +403,7 @@ function Inventory.DefinePanel(ui)
                 self._bySlot[item.slot] = item
                 local rect = self:_CellRect(item.slot)
                 if rect then
-                    entries[#entries + 1] = { kind = "cell", slot = item.slot, item = item, model = item.model, name = item.name, rect = rect, iconBox = self:_CellIconBox(rect) }
+                    entries[#entries + 1] = { kind = "cell", slot = item.slot, item = item, model = item.model, name = Inventory.NiceName(item.name, item.class), rect = rect, iconBox = self:_CellIconBox(rect) }
                 end
             end
             if r.ctr then
@@ -415,7 +411,7 @@ function Inventory.DefinePanel(ui)
                     self._ctrBySlot[item.slot] = item
                     local rect = self:_CtrRect(item.slot)
                     if rect then
-                        entries[#entries + 1] = { kind = "ccell", slot = item.slot, item = item, model = item.model, name = item.name, rect = rect, iconBox = self:_CellIconBox(rect) }
+                        entries[#entries + 1] = { kind = "ccell", slot = item.slot, item = item, model = item.model, name = Inventory.NiceName(item.name, item.class), rect = rect, iconBox = self:_CellIconBox(rect) }
                     end
                 end
             end
@@ -557,9 +553,9 @@ function Inventory.DefinePanel(ui)
             if not filled then return end
             local ix, iy, iw, ih = rect.x + bw, rect.y + bw, rect.w - 2 * bw, rect.h - 2 * bw
             local irad = math.max(0, rad - bw)
-            draw.RoundedBoxEx(irad, ix, rect.y + r.topBand, iw, iy + ih - (rect.y + r.topBand), C_SHADE, false, false, true, true)
+            draw.RoundedBoxEx(irad, ix, rect.y + r.topBand, iw, iy + ih - (rect.y + r.topBand), P.cellLow, false, false, true, true)
             if r.nameBand > 0 then
-                draw.RoundedBoxEx(irad, ix, rect.y + rect.h - bw - r.nameBand, iw, r.nameBand, C_SHADE, false, false, true, true)
+                draw.RoundedBoxEx(irad, ix, rect.y + rect.h - bw - r.nameBand, iw, r.nameBand, P.cellName, false, false, true, true)
             end
             local c = P[CATEGORY_ROLE[item.category] or "muted"] or P.muted
             surface.SetDrawColor(c.r, c.g, c.b, 255)
@@ -573,7 +569,7 @@ function Inventory.DefinePanel(ui)
             local bw = r.frame
             Skin.Plate(p.x, p.y, p.w, p.h, r.px(8), P.panel, P.edge, bw)
             if p.head.h > 0 then
-                surface.SetDrawColor(0, 0, 0, 115)
+                surface.SetDrawColor(P.line.r, P.line.g, P.line.b, 255)
                 surface.DrawRect(p.x + bw, p.head.y + p.head.h - 1, p.w - 2 * bw, 1)
                 local size = r.px(11)
                 draw.RoundedBox(r.px(3), p.x + r.px(10), p.head.y + math.floor((p.head.h - size) / 2), size, size, P[role] or P.accent)
@@ -605,7 +601,7 @@ function Inventory.DefinePanel(ui)
                 local span = math.max(1, rows - visible)
                 local thumbH = math.max(math.min(bar.h, r.gap * 4), math.floor(bar.h * visible / math.max(1, rows)))
                 local thumbY = bar.y + math.floor((bar.h - thumbH) * scroll / span)
-                draw.RoundedBox(math.floor(bar.w / 2), bar.x, thumbY, bar.w, thumbH, C_THUMB)
+                draw.RoundedBox(math.floor(bar.w / 2), bar.x, thumbY, bar.w, thumbH, P.thumb)
             end
         end,
 
@@ -623,22 +619,22 @@ function Inventory.DefinePanel(ui)
         -- A row of the hot bar or of the ammunition, with the edges of glass: a light outline, a translucent body, a thin light along the top,
         -- the lower half darker, a hollow for the icon.
         _PaintRow = function(self, e)
-            local r = self._rects
+            local r, P = self._rects, Skin.Palette
             local rect, rad = e.rect, r.px(8)
-            Skin.Plate(rect.x, rect.y, rect.w, rect.h, rad, C_GLASS, C_GLASS_EDGE, 1)
+            Skin.Plate(rect.x, rect.y, rect.w, rect.h, rad, P.rowFill, P.rowEdge, 1)
             local lower = math.floor(rect.h * 0.55)
-            draw.RoundedBoxEx(math.max(0, rad - 1), rect.x + 1, rect.y + lower, rect.w - 2, rect.h - lower - 1, C_GLASS_SHADE, false, false, true, true)
-            surface.SetDrawColor(255, 255, 255, 25)
+            draw.RoundedBoxEx(math.max(0, rad - 1), rect.x + 1, rect.y + lower, rect.w - 2, rect.h - lower - 1, P.rowLow, false, false, true, true)
+            surface.SetDrawColor(P.rowLight.r, P.rowLight.g, P.rowLight.b, 255)
             surface.DrawRect(rect.x + rad, rect.y + 1, math.max(1, rect.w - 2 * rad), 1)
             local well = e.well
-            Skin.Plate(well.x, well.y, well.w, well.h, r.px(5), C_HOLLOW, C_HOLLOW_EDGE, 1)
+            Skin.Plate(well.x, well.y, well.w, well.h, r.px(5), P.hollow, P.hollowEdge, 1)
             local tag = self:_HandTag(e)
-            if tag then draw.RoundedBox(math.floor(tag.h / 2), tag.x, tag.y, tag.w, tag.h, C_HAND) end
+            if tag then draw.RoundedBox(math.floor(tag.h / 2), tag.x, tag.y, tag.w, tag.h, P.hand) end
         end,
 
         _PaintInfo = function(self, info)
             local r, P = self._rects, Skin.Palette
-            Skin.Plate(info.rect.x, info.rect.y, info.rect.w, info.rect.h, r.px(6), P.info, C_INFO_EDGE, 1)
+            Skin.Plate(info.rect.x, info.rect.y, info.rect.w, info.rect.h, r.px(6), P.info, P.infoEdge, 1)
             Skin.Plate(info.icon.x, info.icon.y, info.icon.w, info.icon.h, r.px(6), P.cellEmpty, P.edge, 1)
             for _, chip in ipairs(info.chips) do
                 Skin.Plate(chip.x, chip.y, chip.w, chip.h, math.floor(chip.h / 2), P.head, P.edge, 1)
@@ -673,9 +669,9 @@ function Inventory.DefinePanel(ui)
             for _, info in ipairs(r.infos) do
                 local data = info.data
                 if info.textRoom > 0 then
-                    Skin.Text(Skin.Fit(data.title, info.titleFont, info.textRoom), info.titleFont, info.textX, info.rect.y + px(18), P.text, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER, true)
+                    Skin.Text(Skin.Fit(data.title, info.titleFont, info.textRoom), info.titleFont, info.textX, info.rect.y + math.floor(info.rect.h * 0.37), P.text, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER, true)
                     if data.subtitle ~= "" then
-                        Skin.Text(Skin.Fit(data.subtitle, info.subFont, info.textRoom), info.subFont, info.textX, info.rect.y + px(35), P.muted, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER, true)
+                        Skin.Text(Skin.Fit(data.subtitle, info.subFont, info.textRoom), info.subFont, info.textX, info.rect.y + math.floor(info.rect.h * 0.70), P.muted, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER, true)
                     end
                 end
                 for _, chip in ipairs(info.chips) do
@@ -835,12 +831,12 @@ function Inventory.DefinePanel(ui)
             if type(hover) == "number" then
                 local item = self._bySlot[hover]
                 if not item then return nil end
-                return { kind = "item", name = item.name, model = item.model, class = item.class, category = item.category, count = item.count, max = item.max, item = item,
+                return { kind = "item", name = Inventory.NiceName(item.name, item.class), model = item.model, class = item.class, category = item.category, count = item.count, max = item.max, item = item,
                     key = "i" .. hover .. "|" .. tostring(item.id) .. "|" .. item.count .. "|" .. tostring(item.name) }
             elseif type(hover) == "table" then
                 if hover.kind == "ccell" then
                     local item = hover.item
-                    return { kind = "item", name = item.name, model = item.model, class = item.class, category = item.category, count = item.count, max = item.max, item = item,
+                    return { kind = "item", name = Inventory.NiceName(item.name, item.class), model = item.model, class = item.class, category = item.category, count = item.count, max = item.max, item = item,
                         chest = true, key = "c" .. hover.slot .. "|" .. tostring(item.id) .. "|" .. item.count .. "|" .. tostring(item.name) }
                 elseif hover.kind == "tile" then
                     local active = activeClass() == hover.weapon.class
@@ -854,24 +850,32 @@ function Inventory.DefinePanel(ui)
             return nil
         end,
 
-        -- Shows (or takes away, or leaves as it is) the tooltip of what the mouse is over.
+        -- The card of what the mouse is over (cl_card.lua): shown beside it, taken away when there is nothing, left as it is when it is the same.
+        _Card = function(self)
+            if not IsValid(self._card) and ui.Components.Exists("InventoryCard") then self._card = ui.Create("InventoryCard") end
+            return self._card
+        end,
+
+        _HideCard = function(self)
+            if IsValid(self._card) then self._card:Hide() end
+        end,
+
         _UpdateTooltip = function(self)
-            local Tooltips = ui.Tooltips
-            if not Tooltips then return end
-            if self._drag or (self._lastMenu and IsValid(self._lastMenu)) then Tooltips.Hide(self) return end
+            local card = self:_Card()
+            if not card then return end
+            if self._drag or (self._lastMenu and IsValid(self._lastMenu)) then card:Hide() return end
             local subject = self:_Subject(self._hover)
-            if not subject then Tooltips.Hide(self) return end
-            local key = subject.key .. "|" .. Inventory.Info.Version()
-            if Tooltips.Showing(self, key) then return end
+            if not subject then card:Hide() return end
             local spec = Inventory.Info.Build(subject)
-            spec.key = key
+            spec.key = subject.key .. "|" .. Inventory.Info.Version()
             local rect
             if type(self._hover) == "number" then rect = self:_CellRect(self._hover) elseif type(self._hover) == "table" then rect = self._hover.rect end
+            local anchor
             if rect then
                 local sx, sy = self:LocalToScreen(rect.x, rect.y)
-                spec.anchor = { x = sx, y = sy, w = rect.w, h = rect.h }
+                anchor = { x = sx, y = sy, w = rect.w, h = rect.h }
             end
-            Tooltips.Show(self, spec)
+            card:Show(self, spec, anchor)
         end,
 
         -- The mouse ---------------------------------------------------------------------------------------------------------------------------------
@@ -933,7 +937,7 @@ function Inventory.DefinePanel(ui)
                 local slack = self._rects.dragDistance or 5
                 if not drag.started and (math.abs(x - drag.x) > slack or math.abs(y - drag.y) > slack) then
                     drag.started = true
-                    ui.Tooltips.Hide(self)
+                    self:_HideCard()
                     self:_BeginGhost()
                     self:Rebuild()
                 end
@@ -969,7 +973,7 @@ function Inventory.DefinePanel(ui)
 
         -- Gives up what is being carried by the mouse (the window closed, the mouse let go somewhere else, the player died...).
         CancelDrag = function(self)
-            ui.Tooltips.Hide(self)
+            self:_HideCard()
             if not self._drag then return end
             self:CaptureMouse(false)
             self._drag, self._dropTarget, self._dropCell = nil, nil, nil
@@ -979,6 +983,7 @@ function Inventory.DefinePanel(ui)
 
         -- A drag whose mouse button is no longer down was let go out of our sight: it is given up.
         Think = function(self)
+            if IsValid(self._card) then self._card:Tick() end
             local drag = self._drag
             if drag and SysTime() - drag.at > 0.25 and not input.IsMouseDown(drag.button) then self:CancelDrag() end
         end,
@@ -1150,6 +1155,9 @@ function Inventory.DefinePanel(ui)
             self:Rebuild()
         end,
 
-        OnRemove = function(self) self:CancelDrag() end,
+        OnRemove = function(self)
+            self:CancelDrag()
+            if IsValid(self._card) then self._card:Remove() end
+        end,
     })
 end

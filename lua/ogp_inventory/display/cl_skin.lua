@@ -7,19 +7,36 @@ local Inventory = OGP.Inventory
 Inventory.Skin = Inventory.Skin or {}
 local Skin = Inventory.Skin
 
+-- Every color is the one the mock-up ends up with on the screen, solid. The game mixes see-through colors in linear light: a light veil comes
+-- out much lighter and a dark one much less dark than in a drawing program, so nothing here is drawn see-through.
 Skin.Palette = Skin.Palette or {
     win = Color(75, 75, 75),          -- the window, under everything
     edge = Color(15, 15, 15),         -- the frames
     head = Color(45, 45, 45),         -- the bar of the window, a panel, a chip, a key
     panel = Color(45, 45, 45),
+    line = Color(25, 25, 25),         -- the line under the title of a panel
+    barLine = Color(20, 20, 20),      -- the line under the bar of the window
     well = Color(30, 30, 30),         -- the hollow a panel's content sits in
-    cell = Color(75, 75, 75),         -- a cell with something in it
+    cell = Color(75, 75, 75),         -- a cell with something in it: its top band
+    cellLow = Color(30, 30, 30),      -- the part under the band
+    cellName = Color(12, 12, 12),     -- the band of the name
     cellEmpty = Color(45, 45, 45),
-    info = Color(60, 60, 60),         -- the blocks of information: lighter than a panel, a plate that does nothing
+    rowEdge = Color(66, 66, 66),      -- a row of the hot bar or of the ammunition: its light edge
+    rowFill = Color(80, 80, 80),
+    rowLow = Color(64, 64, 64),       -- its lower half
+    rowLight = Color(97, 97, 97),     -- the thin light along its top
+    hollowEdge = Color(104, 104, 104),-- the hollow of its icon
+    hollow = Color(73, 73, 73),
+    hand = Color(92, 104, 80),        -- the tag "IN HAND"
+    info = Color(60, 60, 60),         -- the blocks of information
+    infoEdge = Color(41, 41, 41),
+    thumb = Color(91, 91, 91),        -- the scrollbar
+    tabLight = Color(93, 93, 93),     -- the thin light along the top of the open tab
+    dots = Color(74, 74, 74),         -- the three dots of the bar
     text = Color(242, 242, 242),
     muted = Color(155, 155, 155),
-    faint = Color(155, 155, 155, 140),
-    shadow = Color(0, 0, 0, 217),
+    faint = Color(106, 106, 106),     -- the number of an empty cell
+    shadow = Color(8, 8, 8),
     success = Color(127, 174, 82), warning = Color(217, 164, 65), danger = Color(204, 90, 64), accent = Color(93, 159, 212),
     gold = Color(216, 176, 78),
 }

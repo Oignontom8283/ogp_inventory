@@ -130,6 +130,23 @@ end
 
 -- What comes with the addon: the lowest priority, so anything an addon says is above it -------------------------------------------------------------
 
+-- The name to show: a weapon's own name (the one the game shows, read from the weapons the player carries, or from the weapon's script) when
+-- the name is its class, and the words of the game's language files for a name like "#gmod_tool".
+function Inventory.NiceName(name, class)
+    local known = class and Inventory.Client.KnownNames and Inventory.Client.KnownNames[class]
+    if known and (name == nil or name == "" or name == class) then name = known end
+    if name == class and class and weapons and weapons.Get then
+        local swep = weapons.Get(class)
+        if swep and type(swep.PrintName) == "string" and swep.PrintName ~= "" then name = swep.PrintName end
+    end
+    if type(name) == "string" and string.sub(name, 1, 1) == "#" and language and language.GetPhrase then
+        local phrase = language.GetPhrase(name)
+        if phrase == name then phrase = language.GetPhrase(string.sub(name, 2)) end
+        if type(phrase) == "string" and phrase ~= "" and phrase ~= string.sub(name, 2) then name = phrase end
+    end
+    return name
+end
+
 local function categoryName(id)
     for _, category in ipairs(Inventory.Client.GetState().categories) do
         if category.id == id then return category.name end
@@ -161,7 +178,6 @@ Info.Add("ogp_inventory", function(subject, info)
             for _, action in ipairs(item.actions or {}) do info:AddHint("Right click: " .. action.label) end
             if chest then info:AddHint("Double click: put in the chest") end
         end
-        info:AddHint("Drag: move  -  Ctrl: one  -  Right drag: half")
     elseif subject.kind == "weapon" then
         info:SetSubtitle("Weapon")
         info:SetDescription(subject.class)

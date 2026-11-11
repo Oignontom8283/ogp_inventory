@@ -79,26 +79,22 @@ return function(T, Mock, root, coreRoot)
         return true
     end
 
-    -- The tooltip after a moment: whether it is up, and every text in it.
+    -- The card after a moment: whether it is up, every text in it (title, line, description, figures, tags, keys), and the card.
     local function tooltip(world, client)
         world.time = world.time + 1
-        client.env.hook.Run("Think")
+        local panel = client.env.OGP.Inventory.Panel()
+        panel:Think()
         client.env._vguiFlush()
-        local tip = client.env.OGP.UI.Tooltips.Panel()
+        local card = panel._card
         local texts = {}
-        if not (tip and tip:IsVisible()) then return false, texts end
-        local function walk(panel)
-            for _, child in ipairs(panel:GetChildren()) do
-                if (child.ComponentName == "Paragraph" or child.ComponentName == "Tag") and child:GetText() ~= "" then texts[#texts + 1] = child:GetText() end
-                if child.ComponentName == "Stat" then
-                    texts[#texts + 1] = child:GetLabel()
-                    texts[#texts + 1] = child:GetValue()
-                end
-                walk(child)
-            end
-        end
-        walk(tip)
-        return true, texts, tip
+        if not (card and card:IsShown()) then return false, texts end
+        local spec = card:GetSpec()
+        local function add(v) if v ~= nil and v ~= "" then texts[#texts + 1] = tostring(v) end end
+        add(spec.title); add(spec.subtitle); add(spec.description)
+        for _, stat in ipairs(spec.stats or {}) do add(stat[1]); add(stat[2]) end
+        for _, tag in ipairs(spec.tags or {}) do add(type(tag) == "table" and tag[1] or tag) end
+        for _, hint in ipairs(spec.hints or {}) do add(hint) end
+        return true, texts, card
     end
 
     local function tilesOf(panel)
@@ -305,8 +301,7 @@ return function(T, Mock, root, coreRoot)
             end
             for _, e in ipairs(panel._entries) do
                 if e.kind == "cell" and e.icon then
-                    T.truthy(e.icon.w >= e.rect.w * 0.35, "a model that is big enough in its cell at " .. size[1])
-                    T.truthy(e.icon.y >= e.rect.y + panel._rects.topBand, "under the band of the number")
+                    T.truthy(e.icon.w >= e.rect.w * 0.5, "a model that is big enough in its cell at " .. size[1])
                     T.eq(e.icon.w, e.icon.h, "and square")
                 end
             end

@@ -137,14 +137,18 @@ return function(T, Mock, root, coreRoot)
         client:MoveMouse(sx, sy)
         panel:OnCursorMoved(rect.x + rect.w / 2, rect.y + rect.h / 2)
         world.time = world.time + 1
-        env.hook.Run("Think")
+        panel:Think()
         env._vguiFlush()
         windowShot(client, "tooltip", function(window)
-            local tip = env.OGP.UI.Tooltips.Panel()
+            local tip = panel._card
             if tip and tip:IsVisible() then
                 local wx, wy = window:GetPos()
                 local tx, ty = tip:GetPos()
-                paintTree(env, client, tip, tx - wx, ty - wy)
+                local m = env.Matrix()
+                m:Translate({ x = -wx, y = -wy }) -- the card is placed on the screen: drawn where it is over the window
+                env.cam.PushModelMatrix(m)
+                paintTree(env, client, tip, -wx, -wy)
+                env.cam.PopModelMatrix()
             end
         end)
     end)

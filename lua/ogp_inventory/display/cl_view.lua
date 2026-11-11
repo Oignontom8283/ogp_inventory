@@ -65,7 +65,7 @@ local function build()
         tabRects = {}
         -- the bar is dark; the open tab has the tone of the window under it, and its feet curve out into it
         draw.RoundedBoxEx(px(9), 2, 2, w - 4, h - 1, P.head, true, true, false, false)
-        surface.SetDrawColor(0, 0, 0, 140)
+        surface.SetDrawColor(P.barLine.r, P.barLine.g, P.barLine.b, 255)
         surface.DrawRect(2, h, w - 4, 1)
         local font = Skin.Font(px(13), 600)
         local x, top = px(18), px(4)
@@ -78,7 +78,7 @@ local function build()
             if tab.id == active then
                 local c = P.win
                 draw.RoundedBoxEx(radius, rect.x, rect.y, rect.w, rect.h + 1, c, true, true, false, false)
-                surface.SetDrawColor(255, 255, 255, 26)
+                surface.SetDrawColor(P.tabLight.r, P.tabLight.g, P.tabLight.b, 255)
                 surface.DrawRect(rect.x + radius, rect.y + 1, math.max(1, rect.w - 2 * radius), 1)
                 if surface.DrawPoly then
                     draw.NoTexture()
@@ -108,7 +108,7 @@ local function build()
         if closeW <= 0 then closeW = h end
         local mid = math.floor(w / 2)
         if x + px(12) < mid - px(12) and mid + px(12) < w - closeW - px(10) then
-            for i = -1, 1 do draw.RoundedBox(1, mid + i * px(8) - 1, math.floor(h / 2) - 1, px(3), px(3), Color(255, 255, 255, 36)) end
+            for i = -1, 1 do draw.RoundedBox(1, mid + i * px(8) - 1, math.floor(h / 2) - 1, px(3), px(3), P.dots) end
         end
     end
 

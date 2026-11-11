@@ -118,6 +118,9 @@ end
 
 -- The weapons the player carries, as the game says on this client. The server does not send them: a weapon's slot (SWEP.Slot) and its name are
 -- defined on the client by some addons (DarkRP's), and the list must be right the moment a weapon is given, whoever gives it.
+-- The names of the weapons seen in the hands of the player, by class: an item that is a weapon is shown with it.
+Client.KnownNames = Client.KnownNames or {}
+
 local function liveWeapons()
     local ply = LocalPlayer and LocalPlayer()
     if not ply or not IsValid(ply) then return nil end
@@ -127,8 +130,10 @@ local function liveWeapons()
             local class = weapon:GetClass()
             local printName = weapon.GetPrintName and weapon:GetPrintName() or class
             local model = type(weapon.WorldModel) == "string" and weapon.WorldModel ~= "" and weapon.WorldModel or (weapon:GetModel() or "")
+            local name = (language and language.GetPhrase and language.GetPhrase(printName)) or printName
+            Client.KnownNames[class] = name
             list[#list + 1] = {
-                class = class, name = (language and language.GetPhrase and language.GetPhrase(printName)) or printName, model = model,
+                class = class, name = name, model = model,
                 slot = weapon.GetSlot and weapon:GetSlot() or 0, slotPos = weapon.GetSlotPos and weapon:GetSlotPos() or 0,
             }
         end
