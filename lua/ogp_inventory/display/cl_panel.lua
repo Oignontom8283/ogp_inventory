@@ -73,6 +73,27 @@ local function shiftDown()
     return (KEY_LSHIFT and input.IsKeyDown(KEY_LSHIFT)) or (KEY_RSHIFT and input.IsKeyDown(KEY_RSHIFT)) or false
 end
 
+-- The kind of entry a place of the window holds (what _Target says): a cell, a cell of the chest, the hot bar, the ammunition.
+local KIND_OF_TARGET = { cell = "cell", ccell = "ccell", shelf = "tile", ammo = "ammo" }
+
+-- A sweep with shift moves things one way only: from where it started to the other side. With a chest open, everything of the player (the
+-- inventory, the hot bar, the ammunition) goes to the chest, and the chest's to the player; without one, the inventory is equipped and what is
+-- carried is put away. What arrives on the other side during the sweep is never sent back.
+local function sweepGroup(kind, chest)
+    if kind == "ccell" then return "ctr" end
+    if chest then return "player" end
+    if kind == "cell" then return "inv" end
+    return "carry"
+end
+
+-- Calls fn(x, y) at the points of the segment from (x0, y0) to (x1, y1), every `step` pixels and at its end: a mouse that moves fast skips
+-- cells between two events; this goes over them.
+local function along(x0, y0, x1, y1, step, fn)
+    local dx, dy = x1 - x0, y1 - y0
+    local n = math.max(1, math.ceil(math.sqrt(dx * dx + dy * dy) / math.max(1, step)))
+    for i = 1, n do fn(x0 + dx * i / n, y0 + dy * i / n) end
+end
+
 -- How many there are in what an entry shows (a cell, a weapon, a kind of ammunition).
 local function totalOf(entry)
     if entry.kind == "cell" or entry.kind == "ccell" then return entry.item.count end
@@ -972,16 +993,18 @@ function Inventory.DefinePanel(ui)
                 if drag.started then
                     self:_MoveGhost(x, y)
                     self:_Dragging(x, y)
-                    if self._spread then self:_SpreadAt(x, y) end
+                    local spread = self._spread
+                    if spread then
+                        along(spread.x or x, spread.y or y, x, y, self:_Step(), function(px, py) self:_SpreadAt(px, py) end)
+                        spread.x, spread.y = x, y
+                    end
                 end
                 return
             end
-            if self._sweep then
-                local entry = self:_EntryAt(x, y)
-                if entry and not self._sweep.done[entryKey(entry)] then
-                    self._sweep.done[entryKey(entry)] = true
-                    self:_QuickMove(entry)
-                end
+            local sweep = self._sweep
+            if sweep then
+                along(sweep.x, sweep.y, x, y, self:_Step(), function(px, py) self:_SweepAt(px, py) end)
+                sweep.x, sweep.y = x, y
                 return
             end
             self._hover = self:_Hit(x, y)
@@ -1070,24 +1093,28 @@ function Inventory.DefinePanel(ui)
             -- something is carried: the right button puts one in each cell the mouse goes over (as long as it is held)
             if self._drag then
                 if self._drag.started and self._drag.button == MOUSE_LEFT and code == MOUSE_RIGHT then
-                    self._spread = { done = {} }
+                    self._spread = { done = {}, x = x, y = y }
                     self:_SpreadAt(x, y)
                 end
                 return
             end
             if self._sweep then return end
+
+            -- shift and a click: to the other side at once; the button held, everything the mouse goes over in the same part of the window
+            -- follows. It can start on an empty cell.
+            if code == MOUSE_LEFT and shiftDown() then
+                local kind = KIND_OF_TARGET[(self:_Target(x, y))]
+                if not kind then return end
+                self:_HideCard()
+                self._sweep = { button = code, group = sweepGroup(kind, Client.GetState().container ~= nil), done = {}, x = x, y = y }
+                self:CaptureMouse(true)
+                self:_SweepAt(x, y)
+                return
+            end
+
             local entry = self:_EntryAt(x, y) -- an empty cell has nothing to pick up
             if not entry then return end
             if code ~= MOUSE_LEFT and code ~= MOUSE_RIGHT then return end
-
-            -- shift and a click: to the other side at once; the button held, every cell the mouse goes over follows
-            if code == MOUSE_LEFT and shiftDown() then
-                self:_HideCard()
-                self._sweep = { button = code, done = { [entryKey(entry)] = true } }
-                self:CaptureMouse(true)
-                self:_QuickMove(entry)
-                return
-            end
 
             local total = (entry.kind == "cell" or entry.kind == "ccell") and entry.item.count or (entry.kind == "ammo" and entry.ammo.count or 1)
             local count = total
@@ -1205,6 +1232,28 @@ function Inventory.DefinePanel(ui)
                 return nil
             end
             return hit
+        end,
+
+        -- The steps a sweep or a spread takes along the way of the mouse: a third of the smallest cell or row.
+        _Step = function(self)
+            local r = self._rects
+            return math.max(4, math.floor(math.min(r.cell or 40, r.row or 40) / 3))
+        end,
+
+        -- What a sweep does at a point: the thing there goes across, once, if it is of the part of the window the sweep started in.
+        _SweepAt = function(self, x, y)
+            local sweep = self._sweep
+            if not sweep then return end
+            local entry = self:_EntryAt(x, y)
+            if not entry or sweepGroup(entry.kind, Client.GetState().container ~= nil) ~= sweep.group then return end
+            local id
+            if entry.kind == "cell" then id = "i" .. tostring(self._bySlot[entry.slot] and self._bySlot[entry.slot].id)
+            elseif entry.kind == "ccell" then id = "c" .. tostring(self._ctrBySlot[entry.slot] and self._ctrBySlot[entry.slot].id)
+            elseif entry.kind == "tile" then id = "w" .. entry.weapon.class
+            else id = "a" .. entry.ammo.name end
+            if sweep.done[id] then return end
+            sweep.done[id] = true
+            self:_QuickMove(entry)
         end,
 
         -- Shift and a click: what is in a cell goes to the other side at once (to the chest and back when one is open; a weapon or ammunition

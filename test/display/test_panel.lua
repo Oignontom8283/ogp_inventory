@@ -1607,4 +1607,74 @@ return function(T, Mock, root, coreRoot)
         T.eq(names.weapon_pistol, 1, "the weapon is in the chest")
         T.truthy((names.Pistol or 0) > 0, "and the ammunition")
     end)
+
+    -- A sweep with shift: pressed at (x0, y0), the mouse jumps to each point of `path` (one event each, as a fast mouse does), let go.
+    local function sweep(client, panel, env, x0, y0, path)
+        client.keysDown[env.KEY_LSHIFT] = true
+        client.mouse.down[env.MOUSE_LEFT] = true
+        hover(client, panel, x0, y0)
+        panel:OnMousePressed(env.MOUSE_LEFT)
+        for _, p in ipairs(path) do hover(client, panel, p[1], p[2]) end
+        client.mouse.down[env.MOUSE_LEFT] = false
+        panel:OnMouseReleased(env.MOUSE_LEFT)
+        client.keysDown[env.KEY_LSHIFT] = nil
+    end
+
+    T.test("a sweep can start on an empty cell, and a mouse that jumps over cells in one move still takes every one of them", function()
+        local world, _, client, ply, Inv, panel, C, chest = withChest()
+        local env = client.env
+        panel:SetSize(1240, 640)
+        panel:Rebuild()
+        local r5 = panel:_CellRect(5)
+        local r1 = panel:_CellRect(1)
+        T.eq(r5.y, r1.y, "cells 1 to 5 are on one line")
+        local x5, y5 = center(r5)
+        local x1, y1 = center(r1)
+        sweep(client, panel, env, x5, y5, { { x1, y1 } }) -- from the empty cell 5 to cell 1 in a single move
+        world:Flush()
+        for slot = 1, 4 do T.eq(Inv.At(ply, slot), nil, "cell " .. slot .. " went to the chest") end
+        local inChest = {}
+        for _, it in ipairs(Inv.Containers.Items(chest)) do inChest[it.class or it.name] = true end
+        T.truthy(inChest.crate and inChest.barrel and inChest.weapon_pistol and inChest.Pistol, "all four are in the chest")
+    end)
+
+    T.test("a sweep goes one way: what it sends to the chest is not sent back, and the chest's own things stay when the mouse goes over them", function()
+        local world, _, client, ply, Inv, panel, C, chest = withChest()
+        local env = client.env
+        panel:SetSize(1240, 640)
+        panel:Rebuild()
+        local x1, y1 = center(panel:_CellRect(1))
+        local brick = entryOf(panel, "ccell", function(e) return e.item.name == "brick" end)
+        local bx, by = center(brick.rect)
+        local free = entryOf(panel, "ccell", function(e) return e.slot == 1 end)
+        local fx, fy = center(panel:_CtrRect(1))
+        sweep(client, panel, env, x1, y1, { { fx, fy }, { bx, by }, { x1, y1 } })
+        world:Flush()
+        T.eq(Inv.At(ply, 1), nil, "the crates went")
+        local names = {}
+        for _, it in ipairs(Inv.Containers.Items(chest)) do names[it.name] = it.count end
+        T.eq(names.crate, 5, "and stayed in the chest")
+        T.eq(names.brick, 8, "the brick of the chest stayed")
+        local mine = 0
+        for _, it in ipairs(Inv.Items(ply)) do if it.name == "brick" then mine = mine + 1 end end
+        T.eq(mine, 0)
+    end)
+
+    T.test("without a chest a sweep equips what it goes over in the inventory, and does not put it back when it crosses the hot bar", function()
+        local world, _, client, ply, Inv, panel, C = opened()
+        local env = client.env
+        local x3, y3 = center(panel:_CellRect(3))
+        local x4, y4 = center(panel:_CellRect(4))
+        sweep(client, panel, env, x3, y3, { { x4, y4 } })
+        T.eq(C.GetState().weapons[1] and C.GetState().weapons[1].class, "weapon_pistol", "the pistol is equipped")
+        panel:Rebuild()
+        local tile = entryOf(panel, "tile")
+        local ammo = entryOf(panel, "ammo")
+        T.truthy(tile and ammo, "in the hot bar and the ammunition")
+        -- a second sweep starting in the inventory and crossing them
+        local x2, y2 = center(panel:_CellRect(2))
+        sweep(client, panel, env, x2, y2, { { center(tile.rect) }, { center(ammo.rect) } })
+        T.eq(#C.GetState().weapons, 1, "the weapon stayed in the hot bar")
+        T.truthy(#C.GetState().ammo >= 1, "the ammunition stayed equipped")
+    end)
 end
