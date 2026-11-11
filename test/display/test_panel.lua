@@ -1660,22 +1660,46 @@ return function(T, Mock, root, coreRoot)
         T.eq(mine, 0)
     end)
 
-    T.test("without a chest a sweep equips what it goes over in the inventory, and does not put it back when it crosses the hot bar", function()
+    T.test("without a chest one sweep goes across the inventory and the hot bar: equipped things are not put back, and a sweep started in the hot bar goes on in the inventory", function()
         local world, _, client, ply, Inv, panel, C = opened()
         local env = client.env
-        local x3, y3 = center(panel:_CellRect(3))
-        local x4, y4 = center(panel:_CellRect(4))
-        sweep(client, panel, env, x3, y3, { { x4, y4 } })
+        local function press(x, y)
+            client.keysDown[env.KEY_LSHIFT] = true
+            client.mouse.down[env.MOUSE_LEFT] = true
+            hover(client, panel, x, y)
+            panel:OnMousePressed(env.MOUSE_LEFT)
+        end
+        local function release()
+            client.mouse.down[env.MOUSE_LEFT] = false
+            panel:OnMouseReleased(env.MOUSE_LEFT)
+            client.keysDown[env.KEY_LSHIFT] = nil
+        end
+
+        -- from the inventory into the hot bar, in one sweep
+        press(center(panel:_CellRect(3)))
+        hover(client, panel, center(panel:_CellRect(4)))
         T.eq(C.GetState().weapons[1] and C.GetState().weapons[1].class, "weapon_pistol", "the pistol is equipped")
+        T.truthy(#C.GetState().ammo >= 1, "the ammunition too")
         panel:Rebuild()
-        local tile = entryOf(panel, "tile")
-        local ammo = entryOf(panel, "ammo")
-        T.truthy(tile and ammo, "in the hot bar and the ammunition")
-        -- a second sweep starting in the inventory and crossing them
-        local x2, y2 = center(panel:_CellRect(2))
-        sweep(client, panel, env, x2, y2, { { center(tile.rect) }, { center(ammo.rect) } })
-        T.eq(#C.GetState().weapons, 1, "the weapon stayed in the hot bar")
-        T.truthy(#C.GetState().ammo >= 1, "the ammunition stayed equipped")
+        hover(client, panel, center(entryOf(panel, "tile").rect))
+        hover(client, panel, center(entryOf(panel, "ammo").rect))
+        release()
+        T.eq(#C.GetState().weapons, 1, "crossing the hot bar did not put the pistol back")
+        T.truthy(#C.GetState().ammo >= 1, "nor the ammunition")
+        world:Flush() -- the server gave the pistol: the game's list has it
+        C.Refresh()
+
+        -- from the hot bar into the inventory: the weapon is put away, the sweep goes on over the cells
+        Inv.Add(ply, Inv.Ammo.NewItem("SMG1", 20), 10)
+        world:Flush()
+        panel:Rebuild()
+        press(center(entryOf(panel, "tile").rect))
+        T.eq(#C.GetState().weapons, 0, "put away")
+        hover(client, panel, center(panel:_CellRect(10)))
+        release()
+        local smg = false
+        for _, a in ipairs(C.GetState().ammo) do if a.name == "SMG1" then smg = true end end
+        T.truthy(smg, "the sweep went on in the inventory: the SMG1 rounds are equipped")
     end)
 
     T.test("ammunition is put away one stack at a time, and a full inventory never shows a stack in no cell", function()

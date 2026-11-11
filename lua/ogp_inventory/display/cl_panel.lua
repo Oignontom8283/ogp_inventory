@@ -76,14 +76,13 @@ end
 -- The kind of entry a place of the window holds (what _Target says): a cell, a cell of the chest, the hot bar, the ammunition.
 local KIND_OF_TARGET = { cell = "cell", ccell = "ccell", shelf = "tile", ammo = "ammo" }
 
--- A sweep with shift moves things one way only: from where it started to the other side. With a chest open, everything of the player (the
--- inventory, the hot bar, the ammunition) goes to the chest, and the chest's to the player; without one, the inventory is equipped and what is
--- carried is put away. What arrives on the other side during the sweep is never sent back.
-local function sweepGroup(kind, chest)
+-- A sweep with shift takes what belongs to the side it started on: the player's (the inventory, the hot bar and the ammunition, one side
+-- across which the sweep goes on) or the chest's. With a chest open, the player's things go to the chest and the chest's to the player; without
+-- one, what is in the inventory is equipped and what is carried is put away. A weapon or a kind of ammunition is moved once per sweep, wherever
+-- it is when the mouse meets it again: nothing goes back and forth.
+local function sweepGroup(kind)
     if kind == "ccell" then return "ctr" end
-    if chest then return "player" end
-    if kind == "cell" then return "inv" end
-    return "carry"
+    return "player"
 end
 
 -- Calls fn(x, y) at the points of the segment from (x0, y0) to (x1, y1), every `step` pixels and at its end: a mouse that moves fast skips
@@ -1110,7 +1109,7 @@ function Inventory.DefinePanel(ui)
                 local kind = KIND_OF_TARGET[(self:_Target(x, y))]
                 if not kind then return end
                 self:_HideCard()
-                self._sweep = { button = code, group = sweepGroup(kind, Client.GetState().container ~= nil), done = {}, x = x, y = y }
+                self._sweep = { button = code, group = sweepGroup(kind), done = {}, x = x, y = y }
                 self:CaptureMouse(true)
                 self:_SweepAt(x, y)
                 return
@@ -1250,12 +1249,14 @@ function Inventory.DefinePanel(ui)
             local sweep = self._sweep
             if not sweep then return end
             local entry = self:_EntryAt(x, y)
-            if not entry or sweepGroup(entry.kind, Client.GetState().container ~= nil) ~= sweep.group then return end
+            if not entry or sweepGroup(entry.kind) ~= sweep.group then return end
+            -- what it is: a weapon by its class, ammunition by its kind (the same in a cell and in the lists), anything else by its item
             local id
-            if entry.kind == "cell" then id = "i" .. tostring(self._bySlot[entry.slot] and self._bySlot[entry.slot].id)
-            elseif entry.kind == "ccell" then id = "c" .. tostring(self._ctrBySlot[entry.slot] and self._ctrBySlot[entry.slot].id)
-            elseif entry.kind == "tile" then id = "w" .. entry.weapon.class
-            else id = "a" .. entry.ammo.name end
+            local item = (entry.kind == "cell" and self._bySlot[entry.slot]) or (entry.kind == "ccell" and self._ctrBySlot[entry.slot]) or nil
+            if entry.kind == "tile" or (item and item.category == "weapons") then id = "w" .. tostring(entry.weapon and entry.weapon.class or item.class)
+            elseif entry.kind == "ammo" or (item and item.category == "ammo") then id = "a" .. tostring(entry.ammo and entry.ammo.name or item.class)
+            elseif item then id = (entry.kind == "ccell" and "c" or "i") .. tostring(item.id)
+            else return end
             if sweep.done[id] then return end
             sweep.done[id] = true
             self:_QuickMove(entry)
