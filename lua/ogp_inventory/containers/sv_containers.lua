@@ -142,6 +142,24 @@ local function cleanItems(list)
     return items
 end
 
+-- Who a container belongs to, in words: the world, a job, a rank, or the player who owns the prop (see sv_owner.lua).
+function Containers.OwnerLabel(ent)
+    local kind, value = ent.OGPOwnerKind, ent.OGPOwnerValue
+    if kind == "world" then return "World" end
+    if kind == "job" then return "Job: " .. ((team and team.GetName and team.GetName(tonumber(value) or 0)) or tostring(value)) end
+    if kind == "rank" then return "Rank: " .. tostring(value) end
+    local owner = ent.CPPIGetOwner and ent:CPPIGetOwner()
+    if IsValid(owner) and owner.Nick then return tostring(owner:Nick()) end
+    return ""
+end
+
+-- Does a player own this prop (and nobody else, world, job or rank, has been given it)?
+function Containers.OwnedByPlayer(ent)
+    if ent.OGPOwnerKind then return false end
+    local owner = ent.CPPIGetOwner and ent:CPPIGetOwner()
+    return IsValid(owner) and (not owner.IsPlayer or owner:IsPlayer())
+end
+
 -- What anyone looking at a chest sees on its card (containers/cl_card.lua), set on the entity: its name, what it is, whose it is, how full,
 -- whether it is locked, from how far it can be opened.
 local function publish(ent)
@@ -150,8 +168,8 @@ local function publish(ent)
     ent:SetNW2Bool("OGPInv.Chest", true)
     ent:SetNW2String("OGPInv.Name", store.name)
     ent:SetNW2String("OGPInv.Desc", tostring(valueOf(store.def.description, ent, "") or ""))
-    local owner = ent.CPPIGetOwner and ent:CPPIGetOwner()
-    ent:SetNW2String("OGPInv.Owner", (IsValid(owner) and owner.Nick) and tostring(owner:Nick()) or "")
+    ent:SetNW2String("OGPInv.Owner", Containers.OwnerLabel(ent))
+    ent:SetNW2Bool("OGPInv.PlayerOwned", Containers.OwnedByPlayer(ent))
     ent:SetNW2Int("OGPInv.Used", #store.inv.items)
     ent:SetNW2Int("OGPInv.Cells", math.floor(store.holder.cells()))
     ent:SetNW2Bool("OGPInv.Locked", ent.OGPContainerLocked ~= nil)
@@ -339,6 +357,8 @@ function Containers.WhyNot(ply, ent)
     if ply:GetPos():Distance(ent:GetPos()) > Config.container_distance then return "that is too far" end
     local lock = ent.OGPContainerLocked
     if lock and lock.owner ~= ply then return "that is locked" end
+    local whyOwner = Containers.WhyOwner and Containers.WhyOwner(ply, ent)
+    if whyOwner then return whyOwner end
     if def.CanOpen then
         local ok, allowed, reason = pcall(def.CanOpen, ply, ent)
         if ok and allowed == false then return reason or "you cannot open that" end
@@ -356,8 +376,8 @@ function Containers.Snapshot(ply, ent)
     for _, item in ipairs(store.inv.items) do items[#items + 1] = Inventory.Summary(item) end
     -- what the block over the chest says: its name, a line (what it is, whose it is), its model, whether it is locked
     local subtitle = valueOf(store.def.description, ent, "")
-    local owner = ent.CPPIGetOwner and ent:CPPIGetOwner()
-    if IsValid(owner) and owner.Nick then subtitle = "Owner: " .. owner:Nick() .. (subtitle ~= "" and (" · " .. subtitle) or "") end
+    local ownerLabel = Containers.OwnerLabel(ent)
+    if ownerLabel ~= "" then subtitle = "Owner: " .. ownerLabel .. (subtitle ~= "" and (" · " .. subtitle) or "") end
     return {
         id = ent:EntIndex(), name = store.name, cells = store.holder.cells(), items = items, ack = Inventory.Ack(ply),
         subtitle = tostring(subtitle), model = ent:GetModel(), locked = ent.OGPContainerLocked ~= nil, noInput = store.def.noInput == true,

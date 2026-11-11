@@ -123,7 +123,7 @@ return function(T, Mock, root, coreRoot)
         T.eq(P.List()[1].pos.x, 7)
     end)
 
-    T.test("who may make a container permanent: an admin or its owner, unless a hook says otherwise", function()
+    T.test("only an admin manages permanence, not even the owner of the prop, and a hook can refuse an admin", function()
         local world, server, ply, Inv, ent = with()
         local P = Inv.Containers.Permanent
         local stranger = { IsValid = function() return true end, IsAdmin = function() return false end }
@@ -131,8 +131,85 @@ return function(T, Mock, root, coreRoot)
         T.falsy(P.CanManage(stranger, ent))
         T.truthy(P.CanManage(admin, ent))
         ent.CPPIGetOwner = function() return stranger end
-        T.truthy(P.CanManage(stranger, ent), "its owner")
+        T.falsy(P.CanManage(stranger, ent), "the owner of the prop is not an admin: no")
         server.env.hook.Add("OGPInventory.CanMakePermanent", "test", function() return false end)
         T.falsy(P.CanManage(admin, ent), "a hook refuses")
+    end)
+
+    T.test("a container that belongs to a player cannot be made permanent: it goes to the world, a job or a rank first", function()
+        local world, server, ply, Inv, ent = with()
+        local P, Owner = Inv.Containers.Permanent, Inv.Containers.Owner
+        local calls = 0
+        ent.CPPIGetOwner = function() return ply end
+        ent.CPPISetOwnerless = function() calls = calls + 1 end
+        Inv.Containers.Get(ent); Inv.Containers.Publish(ent)
+        T.eq(ent:GetNW2Bool("OGPInv.PlayerOwned"), true, "the client is told, to hide the entry")
+        T.eq(ent:GetNW2String("OGPInv.Owner"), ply:Nick())
+        local ok, why = P.Set(ent, true)
+        T.falsy(ok)
+        T.contains(why, "belongs to a player")
+        T.falsy(P.Is(ent))
+
+        T.truthy(Owner.Set(ent, "world"))
+        T.eq(calls, 1, "the prop protection lets go of it")
+        T.eq(ent:GetNW2String("OGPInv.Owner"), "World")
+        T.eq(ent:GetNW2Bool("OGPInv.PlayerOwned"), false)
+        T.truthy(P.Set(ent, true), "now it can")
+
+        -- a job, then a rank: the record keeps it, and it is restored when the container appears again
+        T.truthy(Owner.Set(ent, "job", 3))
+        T.eq(ent:GetNW2String("OGPInv.Owner"), "Job: Unknown")
+        server.env.hook.Run("EntityRemoved", ent)
+        ent:Remove()
+        T.eq(P.Respawn(), 1)
+        local back
+        for _, e in ipairs(server.env.ents.FindByClass("ogp_ct_basic")) do back = e end
+        T.eq(back.OGPOwnerKind, "job")
+        T.eq(back.OGPOwnerValue, 3)
+        T.eq(back:GetNW2String("OGPInv.Owner"), "Job: Unknown")
+        T.truthy(Owner.Set(back, "rank", "vip"))
+        T.eq(back:GetNW2String("OGPInv.Owner"), "Rank: vip")
+        T.eq(P.List()[1].ownerKind, "rank", "the record follows")
+        T.eq(P.List()[1].ownerValue, "vip")
+
+        T.falsy(Owner.Set(back, "rank", ""))
+        T.falsy(Owner.Set(back, "job", "x"))
+        T.falsy(Owner.Set(back, "devil", 1))
+    end)
+
+    T.test("a container of a job or of a rank is opened by that job or that rank and by admins, the world's by anyone", function()
+        local world, server, ply, Inv, ent = with()
+        local Owner = Inv.Containers.Owner
+        function ply:Team() return self.team or 1 end
+        function ply:GetUserGroup() return self.group or "user" end
+        function ply:IsAdmin() return self.admin == true end
+        T.truthy(Inv.Containers.Open(ply, ent), "a player's: as before")
+        Inv.Containers.Close(ply)
+        Owner.Set(ent, "world")
+        T.truthy(Inv.Containers.Open(ply, ent))
+        Inv.Containers.Close(ply)
+
+        Owner.Set(ent, "job", 2)
+        local ok, why = Inv.Containers.Open(ply, ent)
+        T.falsy(ok)
+        T.eq(why, "that belongs to another job")
+        ply.team = 2
+        T.truthy(Inv.Containers.Open(ply, ent), "the job")
+        Inv.Containers.Close(ply)
+        ply.team, ply.admin = 1, true
+        T.truthy(Inv.Containers.Open(ply, ent), "an admin")
+        Inv.Containers.Close(ply)
+        ply.admin = false
+
+        Owner.Set(ent, "rank", "vip")
+        local ok2, why2 = Inv.Containers.Open(ply, ent)
+        T.falsy(ok2)
+        T.eq(why2, "that belongs to another rank")
+        ply.group = "vip"
+        T.truthy(Inv.Containers.Open(ply, ent), "the rank")
+        Inv.Containers.Close(ply)
+
+        Owner.Set(ent, nil)
+        T.eq(ent.OGPOwnerKind, nil, "back to the player")
     end)
 end

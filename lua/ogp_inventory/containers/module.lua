@@ -2,6 +2,7 @@
 return {
     "sv_containers.lua",
     "sh_types.lua",
+    "sv_owner.lua",
     "sv_permanent.lua",
     "sh_properties.lua",
     "cl_card.lua",

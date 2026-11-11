@@ -10,7 +10,8 @@
 --      permanent_moves = true: where it was last frozen (physgun freeze), so a container the players moved stays where they left it.
 --
 --   OGP.Inventory.Containers.Permanent.Set(ent, true|false)   .Is(ent)   .Update(ent)   .Respawn()   .List()
---   hook "OGPInventory.CanMakePermanent"(ply, ent): return false to refuse (by default an admin, or the owner of the prop)
+--   Only an admin does it (hook "OGPInventory.CanMakePermanent"(ply, ent): return false to refuse), and not for a container that belongs to a
+--   player: it belongs to the world, a job or a rank first (containers/sv_owner.lua), which is what the record keeps.
 
 local Inventory = OGP.Inventory
 local Config = Inventory.Config
@@ -96,6 +97,7 @@ local function describe(ent, record)
     record.skin = ent.GetSkin and ent:GetSkin() or 0
     local color = ent.GetColor and ent:GetColor()
     record.color = color and { r = color.r, g = color.g, b = color.b, a = color.a } or nil
+    record.ownerKind, record.ownerValue = ent.OGPOwnerKind, ent.OGPOwnerValue
     record.material = ent.GetMaterial and ent:GetMaterial() or nil
     if record.material == "" then record.material = nil end
     return record
@@ -107,6 +109,7 @@ function Permanent.Set(ent, on)
     if not IsValid(ent) or not Containers.Find(ent) then return false, "that is not a container" end
     if on then
         if Permanent.Is(ent) then return true end
+        if Containers.OwnedByPlayer(ent) then return false, "it belongs to a player: give it to the world, a job or a rank first" end
         local id = "p" .. nextId
         nextId = nextId + 1
         ent.OGPPermanentId = id
@@ -145,16 +148,19 @@ function Permanent.Respawn()
             local ent = ents.Create(record.class)
             if IsValid(ent) then
                 ent.OGPPermanentId, ent.OGPPermanent = id, true
+                ent.OGPOwnerKind, ent.OGPOwnerValue = record.ownerKind, record.ownerValue
                 ent.OGPContainerKey = "perm_" .. string.gsub(game.GetMap(), "[^%w_%-]", "_") .. "_" .. id -- before it appears: its contents are found
                 ent:SetPos(Vector(record.pos.x, record.pos.y, record.pos.z))
                 if record.ang then ent:SetAngles(Angle(record.ang.p or 0, record.ang.y or 0, record.ang.r or 0)) end
                 ent:Spawn()
                 ent:Activate()
+                if record.ownerKind and ent.CPPISetOwnerless then ent:CPPISetOwnerless(true) end
                 if record.skin and record.skin ~= 0 and ent.SetSkin then ent:SetSkin(record.skin) end
                 if record.color and ent.SetColor then ent:SetColor(Color(record.color.r, record.color.g, record.color.b, record.color.a)) end
                 if record.material and ent.SetMaterial then ent:SetMaterial(record.material) end
                 local phys = ent:GetPhysicsObject()
                 if IsValid(phys) then phys:EnableMotion(not record.frozen) end
+                Containers.Get(ent)
                 Containers.Publish(ent)
                 made = made + 1
             end
@@ -177,8 +183,6 @@ end)
 
 function Permanent.CanManage(ply, ent)
     if not IsValid(ply) or not IsValid(ent) or not Containers.Find(ent) then return false end
-    local result = hook.Run("OGPInventory.CanMakePermanent", ply, ent)
-    if result ~= nil then return result ~= false end
-    local owner = ent.CPPIGetOwner and ent:CPPIGetOwner()
-    return (ply.IsAdmin and ply:IsAdmin()) or owner == ply
+    if not (ply.IsAdmin and ply:IsAdmin()) then return false end
+    return hook.Run("OGPInventory.CanMakePermanent", ply, ent) ~= false
 end

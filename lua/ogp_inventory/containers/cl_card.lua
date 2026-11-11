@@ -29,8 +29,7 @@ end
 
 -- What the card of a chest says.
 function Card.Spec(ent)
-    local owner = ent.CPPIGetOwner and ent:CPPIGetOwner()
-    local ownerName = (IsValid(owner) and owner.Nick) and owner:Nick() or ent:GetNW2String("OGPInv.Owner", "")
+    local ownerName = ent:GetNW2String("OGPInv.Owner", "")
     return {
         title = ent:GetNW2String("OGPInv.Name", "Chest"),
         owner = ownerName ~= "" and ownerName or nil,
