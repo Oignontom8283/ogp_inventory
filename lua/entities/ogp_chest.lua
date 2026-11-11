@@ -6,8 +6,8 @@ AddCSLuaFile()
 ENT.Type = "anim"
 ENT.Base = "base_anim"
 ENT.PrintName = "OGP Chest"
-ENT.Category = "OGP"
-ENT.Spawnable = true
+ENT.Category = "OGP Inventory"
+ENT.Spawnable = false -- replaced by the containers of the addon (ogp_ct_*); kept so that the chests that exist still work
 ENT.AdminOnly = true
 
 function ENT:Initialize()

@@ -103,21 +103,46 @@ hook.Add("HUDPaint", "OGPInventory.ContainerCard", function()
     if not ok then ErrorNoHalt("[OGP Inventory] the card of a chest failed: " .. tostring(err) .. "\n") end
 end)
 
--- The glow: white on the chest looked at, red on one that someone else has open, green on the one the player has open.
-hook.Add("PreDrawHalos", "OGPInventory.ContainerHalo", function()
-    if not (halo and halo.Add) then return end
+-- The containers in the world (any class: the server marks them OGPInv.Chest), looked for again twice a second rather than at every frame.
+local known, nextLook = {}, 0
+function Card.Containers()
+    local now = SysTime()
+    if now >= nextLook then
+        nextLook = now + 0.5
+        known = {}
+        for _, ent in ipairs(ents.GetAll()) do
+            if IsValid(ent) and ent.GetNW2Bool and ent:GetNW2Bool("OGPInv.Chest", false) then known[#known + 1] = ent end
+        end
+    end
+    return known
+end
+
+local HALO_LOOKED, HALO_MINE, HALO_TAKEN = Color(255, 255, 255), Color(0, 255, 0), Color(255, 0, 0)
+
+-- The glow, as the mod has it: white on the container looked at, red on one that someone else has open, green on the one the player has open.
+-- Returns the lists given to halo.Add (for the tests).
+function Card.Halos()
     local ply = LocalPlayer()
-    if not IsValid(ply) then return end
+    if not IsValid(ply) then return {} end
     local looked = (not windowOpen()) and Card.Target() or nil
-    for _, ent in ipairs(ents.FindByClass("ogp_ct_*")) do
-        if IsValid(ent) and ent.GetNW2Entity then
-            local user = ent:GetNW2Entity("OGPInv.User")
+    local white, green, red = {}, {}, {}
+    for _, ent in ipairs(Card.Containers()) do
+        if IsValid(ent) then
+            local user = ent.GetNW2Entity and ent:GetNW2Entity("OGPInv.User")
             if IsValid(user) then
-                halo.Add({ ent }, user == ply and Color(0, 255, 0) or Color(255, 0, 0), 2, 2, 1, true, true)
+                if user == ply then green[#green + 1] = ent else red[#red + 1] = ent end
             elseif ent == looked then
-                halo.Add({ ent }, Color(255, 255, 255), 2, 2, 1, true, true)
+                white[#white + 1] = ent
             end
         end
+    end
+    return { { white, HALO_LOOKED }, { green, HALO_MINE }, { red, HALO_TAKEN } }
+end
+
+hook.Add("PreDrawHalos", "OGPInventory.ContainerHalo", function()
+    if not (halo and halo.Add) then return end
+    for _, set in ipairs(Card.Halos()) do
+        if #set[1] > 0 then halo.Add(set[1], set[2], 2, 2, 1, true, true) end
     end
 end)
 

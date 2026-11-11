@@ -1,5 +1,6 @@
 -- The containers that come with the addon: crates, a mega container, an ammunition crate, an armory, a footlocker, a dumpster, a loot cache,
--- chests with a lid. Each is an entity of the spawn menu (category "OGP Containers", class ogp_ct_<id>) made from one description.
+-- chests with a lid. Each is an entity of the spawn menu (category "OGP Inventory", class ogp_ct_<id>) made from one description. The ones of the
+-- addon have a file of their own in lua/entities/ (the way the game finds entities for sure); one added by another addon is registered here.
 --
 --   OGP.Inventory.Containers.Types.Add("my_crate", {
 --       name = "My Crate", model = "models/props_junk/wood_crate001a.mdl", fallback = "models/props_junk/wood_crate002a.mdl",   -- (used when the model is missing)
@@ -19,7 +20,7 @@ local Containers = Inventory.Containers
 Containers.Types = Containers.Types or { list = {}, order = {} }
 local Types = Containers.Types
 
-local CATEGORY = "OGP Containers"
+local CATEGORY = "OGP Inventory"
 local FALLBACK = "models/props_junk/wood_crate001a.mdl"
 
 function Types.Class(id) return "ogp_ct_" .. id end
@@ -65,6 +66,24 @@ function Containers.SetupEntity(ent, def)
     if Containers.Get then Containers.Get(ent) end
 end
 
+-- Fills the table of the entity of a type (ENT of its file in lua/entities/, or a new one) and returns it.
+function Types.Entity(ENT, id)
+    local def = Types.list[id]
+    ENT.Type, ENT.Base = "anim", "base_anim"
+    if not def then
+        ENT.Spawnable = false
+        return ENT
+    end
+    ENT.PrintName, ENT.Category, ENT.Spawnable, ENT.AdminOnly = def.name, CATEGORY, true, def.admin == true
+    ENT.AutomaticFrameAdvance, ENT.OGPContainerType = true, id
+    ENT.Information = def.description
+    function ENT:Initialize()
+        if SERVER then Containers.SetupEntity(self, def) end
+    end
+    ENT.SpawnFunction = spawnFunction(def)
+    return ENT
+end
+
 function Types.Add(id, def)
     if type(id) ~= "string" or id == "" then error("OGP.Inventory.Containers.Types.Add: give an id", 2) end
     if type(def) ~= "table" or type(def.model) ~= "string" then error("OGP.Inventory.Containers.Types.Add('" .. id .. "'): give a model", 2) end
@@ -72,19 +91,8 @@ function Types.Add(id, def)
     if not Types.list[id] then Types.order[#Types.order + 1] = id end
     Types.list[id] = def
 
-    if scripted_ents and scripted_ents.Register then
-        local ENT = {
-            Type = "anim", Base = "base_anim", PrintName = def.name, Category = CATEGORY, Spawnable = true, AdminOnly = def.admin == true,
-            AutomaticFrameAdvance = true, OGPContainerType = id,
-        }
-        function ENT:Initialize()
-            if SERVER then Containers.SetupEntity(self, def) end
-        end
-        ENT.SpawnFunction = spawnFunction(def)
-        scripted_ents.Register(ENT, def.class)
-        if list and list.Set then
-            list.Set("SpawnableEntities", def.class, { PrintName = def.name, ClassName = def.class, Category = CATEGORY, AdminOnly = def.admin == true })
-        end
+    if not def.file and scripted_ents and scripted_ents.Register then
+        scripted_ents.Register(Types.Entity({}, id), def.class) -- the game also puts it in the spawn menu
     end
 
     if SERVER and Containers.Register then
@@ -116,18 +124,21 @@ local function sparks(ent)
 end
 
 Types.Add("basic", {
+    file = true,
     name = "Basic Container", model = "models/props_junk/wood_crate001a.mdl", cells = 12,
     description = "A common supply container, nothing else.",
     sounds = { open = "doors/door_metal_thin_open1.wav", close = "doors/door_metal_thin_close2.wav" },
 })
 
 Types.Add("mega", {
+    file = true,
     name = "Mega Container", model = "models/props_lab/partsbin01.mdl", cells = 60, admin = true,
     description = "Can store a lot of things.",
     sounds = { open = "doors/door_metal_medium_open1.wav", close = "doors/door_metal_medium_close1.wav" },
 })
 
 Types.Add("ammo", {
+    file = true,
     name = "Ammo Crate", model = "models/Items/ammocrate_smg1.mdl", cells = 12, categories = { "ammo" },
     description = "Only ammunition goes in.",
     sounds = { open = "items/ammocrate_open.wav", close = "items/ammocrate_close.wav" },
@@ -138,6 +149,7 @@ local ARMORY_WEAPONS = { "weapon_crowbar", "weapon_pistol", "weapon_357", "weapo
 local ARMORY_AMMO = { { "Pistol", 64 }, { "357", 32 }, { "SMG1", 64 }, { "AR2", 64 }, { "Buckshot", 32 } }
 
 Types.Add("armory", {
+    file = true,
     name = "Armory", model = "models/Items/ammocrate_ar2.mdl", fallback = "models/Items/ammocrate_smg1.mdl", cells = 12, admin = true,
     description = "Gear yourself up. Things can be taken, not put back.",
     noInput = true, refill = true,
@@ -150,6 +162,7 @@ Types.Add("armory", {
 })
 
 Types.Add("footlocker", {
+    file = true,
     name = "Footlocker", model = "models/props/cs_militia/footlocker01_closed.mdl", fallback = "models/props_junk/wood_crate002a.mdl", cells = 24,
     description = "Only the owner can open this.",
     sounds = { open = "Doors.FullOpen3", close = "Doors.FullClose3" },
@@ -157,6 +170,7 @@ Types.Add("footlocker", {
 })
 
 Types.Add("dumpster", {
+    file = true,
     name = "Dumpster", model = "models/props_junk/trashdumpster01a.mdl", cells = 12,
     description = "Trashes what you put in it when it is closed.",
     sounds = { open = "doors/door_metal_medium_open1.wav", close = "doors/door_metal_medium_close1.wav" },
@@ -172,6 +186,7 @@ Types.Add("dumpster", {
 local LOOT = { { "Pistol", 18 }, { "SMG1", 45 }, { "AR2", 30 }, { "357", 6 }, { "Buckshot", 6 }, { "XBowBolt", 3 }, { "Grenade", 1 } }
 
 Types.Add("loot", {
+    file = true,
     name = "Random Loot", model = "models/items/item_item_crate.mdl", fallback = "models/props_junk/wood_crate002a.mdl", cells = 6,
     description = "A cache of random loot. It is gone when it is empty.",
     consumable = true,
@@ -185,6 +200,7 @@ Types.Add("loot", {
 })
 
 Types.Add("chest", {
+    file = true,
     name = "Chest", model = "models/mcmodelpack/entities/chest-new.mdl", fallback = "models/props_junk/wood_crate001a.mdl", cells = 18,
     description = "A chest with a lid.",
     sounds = { open = "mcbrew/chestopen.wav", close = "mcbrew/chestclose.wav" },
@@ -193,6 +209,7 @@ Types.Add("chest", {
 })
 
 Types.Add("bigchest", {
+    file = true,
     name = "Big Chest", model = "models/mcmodelpack/entities/bigchest-new.mdl", fallback = "models/props_junk/wood_crate002a.mdl", cells = 36,
     description = "A big chest with a lid.",
     sounds = { open = "mcbrew/chestopen.wav", close = "mcbrew/chestclose.wav" },
@@ -201,6 +218,7 @@ Types.Add("bigchest", {
 })
 
 Types.Add("suitcase", {
+    file = true,
     name = "Portable Container", model = "models/weapons/w_suitcase_passenger.mdl", fallback = "models/props_junk/wood_crate001a.mdl", cells = 12,
     description = "A suitcase for your extra things.",
     sounds = { open = "Player.WeaponSelectionClose", close = "Player.WeaponSelected" },

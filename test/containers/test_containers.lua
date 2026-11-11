@@ -294,4 +294,27 @@ return function(T, Mock, root, coreRoot)
         T.falsy(window:IsOpen(), "closed")
         T.eq(Inv.Containers.Opened(ply), nil, "and the chest with it")
     end)
+
+    T.test("the halo: white on the container looked at, green on the one the player has open, red on one someone else has open", function()
+        local world, server, client, ply, Inv, chest = opened()
+        local Card = client.env.OGP.Inventory.ContainerCard
+        local function sets()
+            world.time = world.time + 1 -- the list of containers is looked for again
+            local h = Card.Halos()
+            return #h[1][1], #h[2][1], #h[3][1]
+        end
+        local w, g, r = sets()
+        T.eq(w + g + r, 0, "nothing looked at, nothing open")
+        ply.traceHit = { entity = chest }
+        w, g, r = sets()
+        T.eq(w, 1, "white when looked at")
+        Inv.Containers.Open(ply, chest)
+        world:Flush()
+        w, g, r = sets()
+        T.eq(g, 1, "green: the player's")
+        T.eq(w, 0)
+        chest:SetNW2Entity("OGPInv.User", { IsValid = function() return true end })
+        w, g, r = sets()
+        T.eq(r, 1, "red: someone else's")
+    end)
 end
