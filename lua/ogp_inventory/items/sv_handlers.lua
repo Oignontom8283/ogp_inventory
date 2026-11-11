@@ -37,10 +37,18 @@ local function copyOf(ent)
 end
 
 local function storeEntity(ent)
+    -- a container: what it holds goes with it (the duplicator modifier of containers/sv_permanent.lua), and weighs with it
+    local Containers = Inventory.Containers
+    local store = Containers and Containers.Find and Containers.Find(ent) and Containers.Get(ent)
+    if store and Containers.Stash then Containers.Stash(ent) end
     local data = copyOf(ent)
     if not data then return nil, "this entity cannot be copied" end
     local model = ent:GetModel() or ""
-    return data, { name = Inventory.NiceName(ent:GetClass(), model), model = model, weight = weightOf(ent), class = ent:GetClass() }
+    local weight = weightOf(ent)
+    if store then
+        for _, item in ipairs(store.inv.items) do weight = weight + (item.weight or 0) * (item.count or 1) end
+    end
+    return data, { name = Inventory.NiceName(ent:GetClass(), model), model = model, weight = weight, class = ent:GetClass() }
 end
 
 local function restoreEntity(item, ply, pos, ang)
@@ -49,6 +57,9 @@ local function restoreEntity(item, ply, pos, ang)
     data.Pos, data.Angle = pos, ang
     local ent = duplicator.CreateEntityFromTable(ply, data)
     if not IsValid(ent) then return nil end
+    -- what the duplicator keeps apart from the entity (color, material, the contents of a container...), as a paste does
+    if duplicator.ApplyEntityModifiers then pcall(duplicator.ApplyEntityModifiers, ply, ent) end
+    if duplicator.ApplyBoneModifiers then pcall(duplicator.ApplyBoneModifiers, ply, ent) end
     return ent
 end
 

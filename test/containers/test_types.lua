@@ -159,4 +159,44 @@ return function(T, Mock, root, coreRoot)
         world.time = world.time + 1
         T.truthy(Inv.Containers.Open(ply, ent), "the owner opens it")
     end)
+
+    T.test("a small container picked up keeps what it holds, weighs with it, and gives it back when it is put down", function()
+        local world, server, client, ply, Inv, ent = with("suitcase")
+        world.dupAllowed.ogp_ct_suitcase = true
+        ent:SetPos(server.env.Vector(40, 0, 0))
+        local store = Inv.Containers.Get(ent)
+        Inv.AddTo(store.holder, Inv.NewItem(Inv.GetHandler("ogp_inventory.prop"), "brick", {}, { model = "models/brick.mdl", count = 3, weight = 2 }), 4)
+        local item = Inv.Take(ply, ent)
+        T.truthy(item, "picked up")
+        T.truthy(item.weight >= 6, "it weighs what it holds: " .. tostring(item.weight))
+        T.falsy(ent:IsValid())
+        local ok = Inv.Use(ply, item.id, "place", 1)
+        local mine
+        for _, it in ipairs(Inv.Items(ply)) do if it.class == "ogp_ct_suitcase" then mine = it end end
+        local ok = Inv.Use(ply, mine.id, "place", 1)
+        local back
+        for _, e in ipairs(server.env.ents.FindByClass("ogp_ct_suitcase")) do if e:IsValid() then back = e end end
+        T.truthy(back, "it is in the world again")
+        local items = Inv.Containers.Items(back)
+        T.eq(#items, 1, "with what it held")
+        T.eq(items[1].count, 3)
+        T.eq(items[1].slot, 4)
+    end)
+
+    T.test("something bigger than the size limit, a permanent container or one of the world cannot be picked up", function()
+        local world, server, client, ply, Inv, ent = with("basic")
+        world.dupAllowed.ogp_ct_basic = true
+        ent:SetPos(server.env.Vector(40, 0, 0))
+        ent.mins, ent.maxs = server.env.Vector(-20, -20, 0), server.env.Vector(20, 20, 40)
+        local ok, why = Inv.Take(ply, ent)
+        T.falsy(ok)
+        T.eq(why, "that is too big to carry")
+        Inv.Config.max_item_size = 0
+        ent.OGPOwnerKind = "world"
+        ok, why = Inv.Take(ply, ent)
+        T.falsy(ok)
+        T.eq(why, "that stays where it is")
+        ent.OGPOwnerKind = nil
+        T.truthy(Inv.Take(ply, ent), "no limit, nobody's: it goes in")
+    end)
 end

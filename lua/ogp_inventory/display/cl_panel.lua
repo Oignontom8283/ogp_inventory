@@ -439,8 +439,8 @@ function Inventory.DefinePanel(ui)
             -- the items, in the cells that can be seen
             self._bySlot, self._ctrBySlot = {}, {}
             for _, item in ipairs(state.items) do
-                self._bySlot[item.slot] = item
-                local rect = self:_CellRect(item.slot)
+                if item.slot ~= nil then self._bySlot[item.slot] = item end -- (an item always has a cell; a guard against a bad description)
+                local rect = item.slot ~= nil and self:_CellRect(item.slot) or nil
                 if rect then
                     entries[#entries + 1] = { kind = "cell", slot = item.slot, item = item, model = item.model, name = Inventory.NiceName(item.name, item.class), rect = rect, iconBox = self:_CellIconBox(rect) }
                 end
@@ -1121,6 +1121,7 @@ function Inventory.DefinePanel(ui)
             if code ~= MOUSE_LEFT and code ~= MOUSE_RIGHT then return end
 
             local total = (entry.kind == "cell" or entry.kind == "ccell") and entry.item.count or (entry.kind == "ammo" and entry.ammo.count or 1)
+            if entry.kind == "ammo" then total = math.min(total, Client.AmmoStack(nil, entry.ammo.name) or total) end -- one stack at a time
             local count = total
             if code == MOUSE_RIGHT then count = math.max(1, math.ceil(total / 2))
             elseif (KEY_LCONTROL and input.IsKeyDown(KEY_LCONTROL)) or (KEY_RCONTROL and input.IsKeyDown(KEY_RCONTROL)) then count = 1 end

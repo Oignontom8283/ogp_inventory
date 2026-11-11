@@ -303,6 +303,15 @@ function Inventory.WhyNot(ply, ent)
     local phys = ent.GetPhysicsObject and ent:GetPhysicsObject()
     if phys and IsValid(phys) and phys.IsMotionEnabled and not phys:IsMotionEnabled() then return "that is frozen" end
 
+    -- too big to carry (weapons are not measured: their box is the length of the gun)
+    local size = Config.max_item_size or 0
+    if size > 0 and ent.OBBMaxs and not (ent.IsWeapon and ent:IsWeapon()) then
+        local box = ent:OBBMaxs() - ent:OBBMins()
+        if math.max(box.x, box.y, box.z) > size then return "that is too big to carry" end
+    end
+    -- a container that belongs to the world, a job or a rank, or that is permanent, stays where it is
+    if ent.OGPPermanent or ent.OGPOwnerKind then return "that stays where it is" end
+
     if Config.require_owner and ent.CPPIGetOwner then
         local owner = ent:CPPIGetOwner()
         if IsValid(owner) and owner ~= ply then return "that is not yours" end
@@ -398,6 +407,9 @@ function Inventory.UnequipAmmo(ply, name, count, slot)
     local have = ply:GetAmmoCount(name)
     if have <= 0 then return false, "you carry none of that" end
     count = math.max(1, math.min(have, math.floor(tonumber(count) or have)))
+    -- one stack at most: what is carried beyond it stays in the game's reserve
+    local max = Inventory.Limits.StackFor(Inventory.GetHandler("ogp_inventory.ammo"), name)
+    if max and max ~= math.huge then count = math.min(count, max) end
     local ok, why = Inventory.Add(ply, Inventory.Ammo.NewItem(name, count), slot)
     if not ok then return false, why end
     ply:RemoveAmmo(count, name)

@@ -92,14 +92,16 @@ local function addStack(items, cells, template, slot)
     local first = true
     while remaining > 0 do
         local count = math.min(template.max or remaining, remaining)
+        if not (first and slot and slot >= 1 and slot <= cells and not Grid.At(items, slot)) then slot = Grid.FirstFree(items, cells) end
+        if not slot then break end -- no free cell: the rest is not shown anywhere (the server will say)
         local stack = deepCopy(template)
         stack.count = count
-        if not (first and slot and slot >= 1 and slot <= cells and not Grid.At(items, slot)) then slot = Grid.FirstFree(items, cells + 1) end
         stack.slot = slot
         items[#items + 1] = stack
         remaining = remaining - count
         first, slot = false, nil
     end
+    return remaining -- what did not fit
 end
 
 local function addToGrid(view, template, slot)
@@ -196,6 +198,8 @@ function PREDICT.ammoOut(view, op)
     local reserve = reserveOf(view, op.name)
     if not reserve then return end
     local count = math.min(reserve.count, op.count)
+    local max = Client.AmmoStack(view, op.name)
+    if max then count = math.min(count, max) end -- one stack, as the server does
     reserve.count = reserve.count - count
     if reserve.count <= 0 then
         for index, ammo in ipairs(view.ammo) do
@@ -344,9 +348,21 @@ function Client.UseSlot(slot, action, count)
     end)
 end
 
--- Puts ammunition carried in the game in the inventory, in a cell if one is aimed at.
+-- The biggest stack of a kind of ammunition (nil: no limit): the one of a stack of it in the inventory, else the server's limit.
+function Client.AmmoStack(view, name)
+    view = view or state
+    for _, item in ipairs(view.items) do
+        if item.category == "ammo" and item.class == name and tonumber(item.max) then return tonumber(item.max) end
+    end
+    if (view.limits.stack or 0) > 0 then return view.limits.stack end
+    return nil
+end
+
+-- Puts ammunition carried in the game in the inventory (one stack at most), in a cell if one is aimed at.
 function Client.UnequipAmmo(name, count, slot)
     count = clampCount(count, 2 ^ 31)
+    local max = Client.AmmoStack(state, name)
+    if max then count = math.min(count, max) end
     request("ammoOut", { code = OP_AMMO_OUT, name = name, count = count, slot = slot }, function()
         net.WriteString(name)
         net.WriteUInt(wire(count), 16)

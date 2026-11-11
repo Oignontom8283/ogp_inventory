@@ -27,6 +27,7 @@ function Fakes.server(world, env)
         if not e.IsValid(e) then return e end
         e.mass, e.mapCreated, e.holder = 10, false, nil
         e.mins = env.Vector(-8, -8, -4)
+        e.maxs = env.Vector(8, 8, 12)
         local phys = e:GetPhysicsObject()
         function phys.GetMass() return e.mass end
         function e:GetOwner() return self.holder or env.NULL end
@@ -46,8 +47,20 @@ function Fakes.server(world, env)
         return e
     end
 
+    local modifiers = {}
     env.duplicator = {
         IsAllowed = function(class) return world.dupAllowed[class] end,
+        -- the modifiers of entities, as the game keeps them (EntityMods) and gives them back on a paste
+        RegisterEntityModifier = function(name, fn) modifiers[name] = fn end,
+        StoreEntityModifier = function(ent, name, data)
+            ent.mods = ent.mods or {}
+            ent.mods[name] = deepCopy(data)
+        end,
+        ApplyEntityModifiers = function(ply, ent)
+            for name, data in pairs(ent.mods or {}) do
+                if modifiers[name] then modifiers[name](ply, ent, data) end
+            end
+        end,
         CopyEntTable = function(ent)
             return {
                 Class = ent:GetClass(), Model = ent:GetModel(), Pos = ent:GetPos(), Angle = ent:GetAngles(), Skin = ent.skin or 0,

@@ -34,6 +34,8 @@ Config.Add("max_item_weight", 100, "The heaviest thing that can go in the invent
 Config.Add("locked_limits", "", "Limits that addons cannot lower, separated by commas: slots, weight, stack, item_weight, category.<name>",
     { category = "limits", maxLength = 200 })
 
+Config.Add("max_item_size", 32, "The biggest thing that can go in the inventory: the longest side of its box, in units (a small crate is about 40). Weapons are not measured. 0: no limit",
+    { category = "limits" })
 Config.Add("pickup_distance", 150, "How far from an object a player can be to pick it up",
     { category = "pickup", min = 10, max = 2000 })
 Config.Add("require_owner", true, "A player can only pick up what they own, when the server knows who owns it (CPPI: FPP, DarkRP...)",

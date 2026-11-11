@@ -1677,4 +1677,29 @@ return function(T, Mock, root, coreRoot)
         T.eq(#C.GetState().weapons, 1, "the weapon stayed in the hot bar")
         T.truthy(#C.GetState().ammo >= 1, "the ammunition stayed equipped")
     end)
+
+    T.test("ammunition is put away one stack at a time, and a full inventory never shows a stack in no cell", function()
+        local world, server, client, ply, Inv, panel, C = opened()
+        -- the inventory full
+        for i = 1, 26 do Inv.Add(ply, Inv.NewItem(Inv.GetHandler("ogp_inventory.prop"), "thing" .. i, {}, { model = "models/t.mdl", count = 1, weight = 0 })) end
+        ply.ammo.Pistol = 3000
+        world:Flush()
+        T.eq(#C.GetState().items, 30)
+        -- a drag from the ammunition carries one stack
+        C.Refresh()
+        panel:Rebuild()
+        local ammo = entryOf(panel, "ammo")
+        T.truthy(ammo)
+        hover(client, panel, center(ammo.rect))
+        panel:OnMousePressed(client.env.MOUSE_LEFT)
+        T.eq(panel._drag.count, 64, "one stack, not 3000")
+        panel:OnMouseReleased(client.env.MOUSE_LEFT)
+        -- put away with no room: nothing without a cell, nothing breaks
+        C.UnequipAmmo("Pistol", 3000)
+        for _, it in ipairs(C.GetState().items) do T.truthy(it.slot ~= nil, "every item has a cell") end
+        panel:Rebuild()
+        world:Flush()
+        panel:Rebuild()
+        T.eq(ply:GetAmmoCount("Pistol"), 3000, "the server refused: nothing lost")
+    end)
 end
