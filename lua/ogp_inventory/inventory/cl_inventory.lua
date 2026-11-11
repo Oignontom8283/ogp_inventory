@@ -29,6 +29,7 @@ local Client = Inventory.Client
 local Grid = Inventory.Grid
 
 local OP_TAKE, OP_USE, OP_AMMO_OUT, OP_WEAPON_OUT, OP_MOVE, OP_SORT, OP_CMOVE, OP_CLOSE = 1, 2, 3, 4, 5, 6, 7, 8
+local LINGER = 2 -- seconds a weapon that moved between the hot bar and the inventory is shown where it went, while the game catches up
 local EXPIRES = 4 -- seconds after which a request that has not been answered stops being shown (the server may have dropped it)
 local MAX_PLACED = 10
 
@@ -49,6 +50,7 @@ end
 local server = blank()   -- what the server said last
 local state = blank()    -- what is shown: that, with the requests that wait on top
 local pending = {}       -- { seq, apply = function(state), at }
+local lingering = {}     -- what the server has settled about a weapon, kept shown until the game says the same (the weapons are the game's, one tick behind)
 local seq = 0
 
 function Client.GetState() return state end
@@ -222,10 +224,49 @@ function PREDICT.weaponOut(view, op)
     }, op.slot)
 end
 
+-- A weapon that has just moved between the hot bar and the inventory: the server has settled it, the game's list of weapons has not caught up
+-- yet (a weapon given or taken shows a tick later on the client). Until it does, the weapon stays where the player put it: it does not vanish
+-- and come back.
+local function lingerOf(op)
+    if op.kind == "use" and op.weapon then return { kind = "in", weapon = op.weapon, till = SysTime() + LINGER } end
+    if op.kind == "weaponOut" and op.class then return { kind = "out", class = op.class, till = SysTime() + LINGER } end
+end
+
+-- Pending requests that the server has dealt with: gone from the list, and their weapon moves are kept a moment.
+local function settle(ack)
+    local waiting = {}
+    for _, op in ipairs(pending) do
+        if op.seq > ack then
+            waiting[#waiting + 1] = op
+        else
+            local linger = lingerOf(op)
+            if linger then lingering[#lingering + 1] = linger end
+        end
+    end
+    pending = waiting
+end
+
 -- What is shown: the server's description with the requests that wait done on top of it.
 local function rebuild()
     state = deepCopy(server)
     state.weapons = (Client.WeaponSource or liveWeapons)() or state.weapons
+    -- what the game now says about a weapon that moved: the wait is over
+    local now, kept = SysTime(), {}
+    for _, linger in ipairs(lingering) do
+        local class = linger.class or linger.weapon.class
+        local carried = weaponIndex(state, class) ~= nil
+        local done = (linger.kind == "in" and carried) or (linger.kind == "out" and not carried)
+        if not done and now < linger.till then kept[#kept + 1] = linger end
+    end
+    lingering = kept
+    for _, linger in ipairs(lingering) do
+        local index = weaponIndex(state, linger.class or linger.weapon.class)
+        if linger.kind == "in" and not index then
+            state.weapons[#state.weapons + 1] = deepCopy(linger.weapon)
+        elseif linger.kind == "out" and index then
+            table.remove(state.weapons, index)
+        end
+    end
     for _, op in ipairs(pending) do
         local predict = PREDICT[op.kind]
         if predict then pcall(predict, state, op) end
@@ -291,7 +332,12 @@ end
 -- Does an action of the item in a cell: "place" (in the world), "equip", or one the item lists.
 function Client.UseSlot(slot, action, count)
     count = clampCount(count, 1)
-    request("use", { code = OP_USE, slot = slot, action = action, count = count }, function()
+    local op = { code = OP_USE, slot = slot, action = action, count = count }
+    local item = Grid.At(state.items, slot)
+    if action == "equip" and item and item.category == "weapons" then
+        op.weapon = { class = item.class, name = item.name, model = item.model, slot = item.weaponSlot or 0, slotPos = item.weaponSlotPos or 0 }
+    end
+    request("use", op, function()
         net.WriteUInt(slot, 16)
         net.WriteString(action)
         net.WriteUInt(wire(count), 16)
@@ -369,11 +415,7 @@ function Client.Receive(received)
         if received[key] ~= nil then server[key] = received[key] else server[key] = fresh[key] end
     end
     -- what the server has dealt with is settled
-    local waiting = {}
-    for _, op in ipairs(pending) do
-        if op.seq > server.ack then waiting[#waiting + 1] = op end
-    end
-    pending = waiting
+    settle(server.ack)
     changed()
 end
 
@@ -389,11 +431,7 @@ function Client.ReceiveContainer(received)
             subtitle = tostring(received.subtitle or ""), model = type(received.model) == "string" and received.model or nil, locked = received.locked,
         }
         server.ack = math.max(server.ack, tonumber(received.ack) or 0)
-        local waiting = {}
-        for _, op in ipairs(pending) do
-            if op.seq > server.ack then waiting[#waiting + 1] = op end
-        end
-        pending = waiting
+        settle(server.ack)
     end
     changed()
     if not wasOpen and server.container then hook.Run("OGPInventory.ContainerOpened", server.container) end

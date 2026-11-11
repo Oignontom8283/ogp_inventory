@@ -1221,9 +1221,31 @@ function Inventory.DefinePanel(ui)
                 elseif item.category == "weapons" then Client.UseSlot(item.slot, "equip", 1)
                 elseif item.category == "ammo" then Client.UseSlot(item.slot, "equip", item.count) end
             elseif entry.kind == "tile" then
+                local before = self:_Counts()
                 Client.StoreWeapon(entry.weapon.class)
+                if state.container then self:_SendOn(before, 1) end
             elseif entry.kind == "ammo" then
-                Client.UnequipAmmo(entry.ammo.name, entry.ammo.count)
+                local before, count = self:_Counts(), entry.ammo.count
+                Client.UnequipAmmo(entry.ammo.name, count)
+                if state.container then self:_SendOn(before, count) end
+            end
+        end,
+
+        -- How many there are in each cell of the inventory, by item (to see what a request changed).
+        _Counts = function(self)
+            local counts = {}
+            for _, item in ipairs(Client.GetState().items) do counts[item.id] = item.count end
+            return counts
+        end,
+
+        -- What a request has just put in the inventory (a weapon put away, ammunition put away) goes on to the chest, as it is on the screen
+        -- already: the cell that is new or has grown since `before`.
+        _SendOn = function(self, before, count)
+            for _, item in ipairs(Client.GetState().items) do
+                if before[item.id] == nil or item.count > before[item.id] then
+                    Client.MoveBetween("inv", item.slot, "ctr", nil, math.min(count, item.count - (before[item.id] or 0)))
+                    return
+                end
             end
         end,
 

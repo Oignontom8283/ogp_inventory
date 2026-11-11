@@ -1532,4 +1532,79 @@ return function(T, Mock, root, coreRoot)
         panel:OnMouseReleased(env.MOUSE_RIGHT)
         for _, o in ipairs(client.lastMenu.options) do T.falsy(o.text == "Split in two", "not for one") end
     end)
+
+    T.test("a weapon moved between the hot bar and the inventory stays where it was put, even when the game's list of weapons is a tick late", function()
+        local world, _, client, ply, Inv, panel, C = opened()
+        local game = {} -- the weapons the game says the player carries: it catches up later than the server's answer
+        C.WeaponSource = function()
+            local list = {}
+            for _, w in ipairs(game) do list[#list + 1] = { class = w, name = w, model = "models/" .. w .. ".mdl", slot = 1, slotPos = 1 } end
+            return list
+        end
+        C.Refresh()
+        local function carried()
+            local names = {}
+            for _, w in ipairs(C.GetState().weapons) do names[#names + 1] = w.class end
+            return table.concat(names, ",")
+        end
+        local function inGrid()
+            for _, it in ipairs(C.GetState().items) do if it.class == "weapon_pistol" then return true end end
+            return false
+        end
+
+        -- into the hot bar: shown at once, still there when the server has answered, and there once the game agrees
+        C.UseSlot(3, "equip", 1)
+        T.eq(carried(), "weapon_pistol", "shown at once")
+        T.falsy(inGrid())
+        world:Flush()
+        T.eq(carried(), "weapon_pistol", "the server answered, the game has not caught up: it does not vanish")
+        game = { "weapon_pistol" }
+        C.Refresh()
+        T.eq(carried(), "weapon_pistol", "the game agrees")
+        T.eq(#C.GetState().weapons, 1)
+
+        -- and back into the inventory
+        C.StoreWeapon("weapon_pistol")
+        T.eq(carried(), "", "gone from the hot bar at once")
+        T.truthy(inGrid(), "and in the inventory")
+        world:Flush()
+        T.eq(carried(), "", "the game still lists it for a tick: it does not come back")
+        T.truthy(inGrid())
+        game = {}
+        C.Refresh()
+        T.eq(carried(), "")
+        T.truthy(inGrid())
+        C.WeaponSource = nil
+    end)
+
+    T.test("shift and a click on the hot bar or on the ammunition sends them to the open chest, and a sweep with the button held does the same", function()
+        local world, _, client, ply, Inv, panel, C, chest = withChest()
+        local env = client.env
+        panel:SetSize(1240, 640)
+        -- the pistol goes to the hot bar, then both are sent across
+        C.UseSlot(3, "equip", 1)
+        C.UseSlot(4, "equip", 50)
+        world:Flush()
+        ply:Give("weapon_pistol")
+        C.Refresh()
+        panel:Rebuild()
+        local tile = entryOf(panel, "tile")
+        local ammo = entryOf(panel, "ammo")
+        T.truthy(tile and ammo, "a weapon and ammunition to send")
+        client.keysDown[env.KEY_LSHIFT] = true
+        client.mouse.down[env.MOUSE_LEFT] = true
+        hover(client, panel, center(tile.rect))
+        panel:OnMousePressed(env.MOUSE_LEFT)
+        panel:Rebuild()
+        local ammoNow = entryOf(panel, "ammo")
+        hover(client, panel, center(ammoNow.rect)) -- the mouse goes on over the ammunition: it follows
+        client.mouse.down[env.MOUSE_LEFT] = false
+        panel:OnMouseReleased(env.MOUSE_LEFT)
+        client.keysDown[env.KEY_LSHIFT] = nil
+        world:Flush()
+        local names = {}
+        for _, it in ipairs(Inv.Containers.Items(chest)) do names[it.class or it.name] = (names[it.class or it.name] or 0) + it.count end
+        T.eq(names.weapon_pistol, 1, "the weapon is in the chest")
+        T.truthy((names.Pistol or 0) > 0, "and the ammunition")
+    end)
 end
