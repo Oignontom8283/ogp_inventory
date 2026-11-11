@@ -15,6 +15,20 @@ local WHITE, GRAY = Color(230, 230, 230), Color(150, 150, 150)
 local PINK, YELLOW, CYAN, GREEN = Color(250, 0, 250), Color(250, 250, 50), Color(50, 250, 250), Color(50, 250, 50)
 local OUTER, INNER = Color(30, 30, 30), Color(60, 60, 60)
 
+-- The type of a container of this addon (its entity says it on the client too), nil for anything else.
+local function typeOf(ent)
+    local id = ent.OGPContainerType
+    local Types = Inventory.Containers and Inventory.Containers.Types
+    return id and Types and Types.Get and Types.Get(id) or nil
+end
+
+-- Is this a container? The server says so on the entity (OGPInv.Chest); a container of this addon is one by its class even before what the
+-- server set on it has come (a value set as the entity is made can come late, or not at all, to a client).
+function Card.IsContainer(ent)
+    if not IsValid(ent) or not ent.GetNW2Bool then return false end
+    return ent:GetNW2Bool("OGPInv.Chest", false) or typeOf(ent) ~= nil
+end
+
 -- The chest the player looks at, close enough to open it. nil: none.
 function Card.Target()
     local ply = LocalPlayer()
@@ -22,20 +36,22 @@ function Card.Target()
     local eye = ply:EyePos()
     local tr = util.TraceLine({ start = eye, endpos = eye + ply:GetAimVector() * LOOK, filter = ply })
     local ent = tr and tr.Entity
-    if not IsValid(ent) or not ent.GetNW2Bool or not ent:GetNW2Bool("OGPInv.Chest", false) then return nil end
+    if not Card.IsContainer(ent) then return nil end
     if Inventory.Containers.DistanceTo(ply, ent) > ent:GetNW2Int("OGPInv.Reach", 150) then return nil end
     return ent
 end
 
--- What the card of a chest says.
+-- What the card of a chest says: what the server set on it, else what its type says.
 function Card.Spec(ent)
     local ownerName = ent:GetNW2String("OGPInv.Owner", "")
+    local def = typeOf(ent) or {}
+    local name, desc = ent:GetNW2String("OGPInv.Name", ""), ent:GetNW2String("OGPInv.Desc", "")
     return {
-        title = ent:GetNW2String("OGPInv.Name", "Chest"),
+        title = name ~= "" and name or def.name or "Chest",
         owner = ownerName ~= "" and ownerName or nil,
         used = ent:GetNW2Int("OGPInv.Used", 0),
-        cells = math.max(1, ent:GetNW2Int("OGPInv.Cells", 1)),
-        description = ent:GetNW2String("OGPInv.Desc", ""),
+        cells = math.max(1, ent:GetNW2Int("OGPInv.Cells", 0) > 0 and ent:GetNW2Int("OGPInv.Cells", 1) or (tonumber(def.cells) or 1)),
+        description = desc ~= "" and desc or def.description or "",
         locked = ent:GetNW2Bool("OGPInv.Locked", false),
         noInput = ent:GetNW2Bool("OGPInv.NoInput", false),
         consumable = ent:GetNW2Bool("OGPInv.Consumable", false),
@@ -125,32 +141,47 @@ local function theCard()
     return card
 end
 
--- Shows (or hides) the card of the container looked at, beside it. Returns the card when it tells about one.
+-- The aim slips off a container for an instant (an edge, a gap, an open lid): the card stays that long rather than going and coming back
+-- (each time it comes back it waits before it shows, and would never show).
+local GRACE = 0.3
+local lastSeen, lastAnchor, lastUpdate = 0, nil, 0
+
+-- Shows (or hides) the card of the container looked at, beside it. Returns the card when it tells about one. Called while the HUD is drawn:
+-- where a point of the world is on the screen is only right there (in a Think it is the view of whatever was drawn last).
 function Card.Update()
     local c = theCard()
     if not c then return nil end
-    local ent = (not windowOpen()) and Card.Target() or nil
+    lastUpdate = SysTime()
+    if windowOpen() then
+        if c:GetSpec() then c:Hide() end
+        return nil
+    end
+    local ent, now = Card.Target(), SysTime()
     if not ent then
-        if c:GetSpec() then c:Hide() end
+        if c:GetSpec() and now - lastSeen > GRACE then c:Hide() end
+        if c:GetSpec() then c:Tick() end
         return nil
     end
+    lastSeen = now
     local screen = ent:WorldSpaceCenter():ToScreen()
-    if not screen or screen.visible == false then
-        if c:GetSpec() then c:Hide() end
-        return nil
-    end
-    local anchor = { x = math.floor(screen.x) + 24, y = math.floor(screen.y) - 60, w = 0, h = 0 }
+    local anchor = lastAnchor
+    if screen and screen.visible ~= false then anchor = { x = math.floor(screen.x) + 24, y = math.floor(screen.y) - 60, w = 0, h = 0 } end
+    if not anchor then return nil end
+    lastAnchor = anchor
     c:Show(vgui.GetWorldPanel(), Card.CardSpec(ent), anchor)
     c:Place(anchor)
     c:Tick()
     return c
 end
 
-hook.Add("Think", "OGPInventory.ContainerCard", function() Card.Update() end)
+-- The HUD not drawn (a camera, the HUD turned off): the card goes.
+hook.Add("Think", "OGPInventory.ContainerCard", function()
+    if card and IsValid(card) and card:GetSpec() and SysTime() - lastUpdate > 0.2 then card:Hide() end
+end)
 
--- Without OGP UI: a plain plate at the center of the container.
 hook.Add("HUDPaint", "OGPInventory.ContainerCard", function()
-    if theCard() or windowOpen() then return end
+    if Card.Update() or theCard() or windowOpen() then return end
+    -- without OGP UI: a plain plate at the center of the container
     local ent = Card.Target()
     if not ent then return end
     local screen = ent:WorldSpaceCenter():ToScreen()
@@ -167,7 +198,7 @@ function Card.Containers()
         nextLook = now + 0.5
         known = {}
         for _, ent in ipairs(ents.GetAll()) do
-            if IsValid(ent) and ent.GetNW2Bool and ent:GetNW2Bool("OGPInv.Chest", false) then known[#known + 1] = ent end
+            if Card.IsContainer(ent) then known[#known + 1] = ent end
         end
     end
     return known

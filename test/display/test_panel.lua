@@ -1016,6 +1016,9 @@ return function(T, Mock, root, coreRoot)
         client.mouse.down[env.MOUSE_LEFT] = false -- let go somewhere else, and nobody told the panel
         world.time = world.time + 1
         panel:Think()
+        T.truthy(panel._drag, "not at the first think: the release may be told just after it")
+        world.time = world.time + 1
+        panel:Think()
         T.eq(panel._drag, nil, "given up")
         T.eq(world.captured, nil)
         T.truthy(layout(env.OGP.Inventory.Client.GetState()):find("1:cratex5", 1, true), "and nothing moved")
@@ -1051,8 +1054,8 @@ return function(T, Mock, root, coreRoot)
         T.eq(Inv.At(ply, 21), nil)
     end)
 
-    T.test("the drop is lit only where it does something: a weapon over the shelf, ammunition over its list, nothing for a prop", function()
-        local _, _, client, _, _, panel = opened()
+    T.test("where what is carried cannot go is framed in red; where it can go nothing is drawn", function()
+        local world, _, client, _, _, panel = opened()
         local env = client.env
         local function over(slot, target)
             local fx, fy = center(panel:_CellRect(slot))
@@ -1061,15 +1064,38 @@ return function(T, Mock, root, coreRoot)
             hover(client, panel, fx + 30, fy + 30)
             local tx, ty = center(target)
             hover(client, panel, tx, ty)
-            local lit = panel._dropTarget
+            local refused = panel._refusedAt ~= nil
             panel:CancelDrag() -- only looking: nothing is dropped
-            return lit
+            return refused
         end
-        T.eq(over(3, panel._rects.shelf), "shelf", "a weapon over the shelf")
-        T.eq(over(1, panel._rects.shelf), nil, "a prop over the shelf")
-        T.eq(over(4, panel._rects.ammo), "ammo", "ammunition over its list")
-        T.eq(over(3, panel._rects.ammo), nil, "a weapon over the ammunition")
-        T.eq(over(4, panel._rects.shelf), nil, "ammunition over the shelf")
+        T.falsy(over(3, panel._rects.shelf), "a weapon over the hot bar")
+        T.truthy(over(1, panel._rects.shelf), "a prop over the hot bar")
+        T.falsy(over(4, panel._rects.ammo), "ammunition over its list")
+        T.truthy(over(3, panel._rects.ammo), "a weapon over the ammunition")
+        T.truthy(over(4, panel._rects.shelf), "ammunition over the hot bar")
+        T.falsy(over(1, panel:_CellRect(15)), "a prop over a cell")
+
+        -- the red is drawn, and a drop there is refused out loud, with nothing sent
+        local fx, fy = center(panel:_CellRect(1))
+        hover(client, panel, fx, fy)
+        panel:OnMousePressed(env.MOUSE_LEFT)
+        hover(client, panel, center(panel._rects.shelf))
+        client:ClearDrawn()
+        panel:PaintOver(panel:GetSize())
+        local danger = env.OGP.Inventory.Skin.Palette.danger
+        local red = false
+        for _, call in ipairs(client.drawn or {}) do
+            local c = call[6]
+            if call[1] == "outline" and c and c.r == danger.r and c.g == danger.g and c.b == danger.b then red = true end
+        end
+        T.truthy(red, "framed in red")
+        local said
+        env.hook.Add("OGPInventory.Message", "test", function(ok, text) if not ok then said = text end end)
+        local before = #world.queue
+        panel:OnMouseReleased(env.MOUSE_LEFT)
+        T.eq(#world.queue, before, "nothing sent")
+        T.eq(said, "only weapons go on the hot bar")
+        T.eq(panel._refusedAt, nil, "the frame goes with the drag")
     end)
 
     T.test("a wheel that does not turn does nothing, and what is under the mouse is worked out again after a scroll", function()
@@ -1302,7 +1328,7 @@ return function(T, Mock, root, coreRoot)
         T.truthy(table.concat(labels, ","):find("Put in the chest", 1, true))
     end)
 
-    T.test("the cell a drop would land in has its corners lit, and the tooltip of an item of the chest tells about it", function()
+    T.test("a cell of the chest that takes what is carried is not framed, and the tooltip of an item of the chest tells about it", function()
         local world, _, client, _, _, panel = withChest()
         local env = client.env
         panel:SetSize(1240, 640)
@@ -1313,10 +1339,9 @@ return function(T, Mock, root, coreRoot)
         hover(client, panel, fx + 40, fy + 40)
         local tx, ty = center(panel:_CtrRect(7))
         hover(client, panel, tx, ty)
-        T.eq(panel._dropCell and panel._dropCell.side, "ctr")
-        T.eq(panel._dropCell and panel._dropCell.slot, 7)
+        T.eq(panel._refusedAt, nil, "the chest takes it: nothing drawn")
         hover(client, panel, fx, fy)
-        T.eq(panel._dropCell, nil, "not on the cell it came from")
+        T.eq(panel._refusedAt, nil, "nor on the cell it came from")
         panel:CancelDrag()
 
         panel:Rebuild()
@@ -1725,5 +1750,139 @@ return function(T, Mock, root, coreRoot)
         world:Flush()
         panel:Rebuild()
         T.eq(ply:GetAmmoCount("Pistol"), 3000, "the server refused: nothing lost")
+    end)
+
+    -- the inventory of opened(), a chest open beside it that takes only `categories` (nil: anything), the window wide
+    local function withChestOf(categories)
+        local world, server, client, ply, Inv, panel, C = opened()
+        local chest = prop(server.env, { pos = server.env.Vector(60, 0, 0) })
+        Inv.Containers.Make(chest, { cells = 12, name = "Safe", categories = categories })
+        Inv.Containers.Open(ply, chest)
+        world:Flush()
+        panel:SetSize(1240, 640)
+        panel:Rebuild()
+        return world, server, client, ply, Inv, panel, C, chest
+    end
+
+    local function chestHas(Inv, chest, key)
+        local total = 0
+        for _, it in ipairs(Inv.Containers.Items(chest)) do
+            if it.class == key or it.name == key then total = total + it.count end
+        end
+        return total
+    end
+
+    T.test("by the mouse, a weapon goes from the chest to the hot bar, and the hot bar and the ammunition go into the chest", function()
+        local world, _, client, ply, Inv, panel, C, chest = withChestOf(nil)
+        local env = client.env
+        drag(client, panel, env, panel:_CellRect(3), panel:_CtrRect(5))
+        world:Flush()
+        T.eq(chestHas(Inv, chest, "weapon_pistol"), 1, "the pistol is in the chest")
+
+        panel:Rebuild()
+        local pistol = entryOf(panel, "ccell", function(e) return e.item.class == "weapon_pistol" end)
+        drag(client, panel, env, pistol.rect, panel._rects.shelf)
+        T.eq(C.GetState().weapons[1] and C.GetState().weapons[1].class, "weapon_pistol", "from the chest to the hot bar, at once")
+        world:Flush()
+        T.truthy(ply:HasWeapon("weapon_pistol"), "the server agrees")
+        T.eq(chestHas(Inv, chest, "weapon_pistol"), 0)
+
+        C.Refresh()
+        panel:Rebuild()
+        local tile = entryOf(panel, "tile")
+        drag(client, panel, env, tile.rect, panel:_CtrRect(9))
+        T.truthy(layout(C.GetState().container):find("9:", 1, true), "from the hot bar to the cell of the chest, at once")
+        world:Flush()
+        T.falsy(ply:HasWeapon("weapon_pistol"))
+        T.eq(chestHas(Inv, chest, "weapon_pistol"), 1, "the server agrees")
+
+        drag(client, panel, env, panel:_CellRect(4), panel._rects.ammo)
+        world:Flush()
+        C.Refresh()
+        panel:Rebuild()
+        local ammo = entryOf(panel, "ammo")
+        T.truthy(ammo, "ammunition carried")
+        drag(client, panel, env, ammo.rect, panel:_CtrRect(10))
+        world:Flush()
+        T.eq(chestHas(Inv, chest, "Pistol"), 50, "from the ammunition into the chest")
+        T.eq(ply:GetAmmoCount("Pistol"), 0)
+
+        -- and the ammunition of the chest back to the list of ammunition
+        panel:Rebuild()
+        local rounds = entryOf(panel, "ccell", function(e) return e.item.category == "ammo" end)
+        drag(client, panel, env, rounds.rect, panel._rects.ammo)
+        world:Flush()
+        T.eq(ply:GetAmmoCount("Pistol"), 50, "from the chest to the ammunition")
+        T.eq(chestHas(Inv, chest, "Pistol"), 0)
+    end)
+
+    T.test("a chest that does not take something is framed in red under it, for the inventory, the hot bar and the ammunition alike", function()
+        local world, _, client, ply, Inv, panel, C, chest = withChestOf({ "weapons" })
+        local env = client.env
+        local function over(from, target)
+            local fx, fy = center(from)
+            hover(client, panel, fx, fy)
+            panel:OnMousePressed(env.MOUSE_LEFT)
+            hover(client, panel, fx + 30, fy + 30)
+            hover(client, panel, center(target))
+            local refused = panel._refusedAt ~= nil
+            panel:CancelDrag()
+            return refused
+        end
+        T.truthy(over(panel:_CellRect(1), panel:_CtrRect(5)), "crates in a weapon crate")
+        T.falsy(over(panel:_CellRect(3), panel:_CtrRect(5)), "a pistol in a weapon crate")
+        drag(client, panel, env, panel:_CellRect(4), panel._rects.ammo)
+        world:Flush()
+        C.Refresh()
+        panel:Rebuild()
+        T.truthy(over(entryOf(panel, "ammo").rect, panel:_CtrRect(5)), "ammunition from its list in a weapon crate")
+        local before = #world.queue
+        drag(client, panel, env, panel:_CellRect(1), panel:_CtrRect(5))
+        T.eq(#world.queue, before, "dropped there anyway: nothing sent")
+        world:Flush()
+        T.eq(chestHas(Inv, chest, "crate"), 0)
+        T.eq(Inv.At(ply, 1).count, 5)
+    end)
+
+    T.test("dropped between the cells of a grid, it lands in that grid wherever there is room", function()
+        local world, _, client, ply, Inv, panel, C, chest = withChestOf(nil)
+        local env = client.env
+        local well = panel._rects.panels.ctr.well
+        local gx, gy = well.x + well.w - 3, well.y + well.h - 3
+        T.eq(panel:_CtrSlotAt(gx, gy), nil, "not on a cell")
+        local fx, fy = center(panel:_CellRect(1))
+        hover(client, panel, fx, fy)
+        panel:OnMousePressed(env.MOUSE_LEFT)
+        hover(client, panel, fx + 30, fy + 30)
+        hover(client, panel, gx, gy)
+        panel:OnMouseReleased(env.MOUSE_LEFT)
+        world:Flush()
+        T.eq(chestHas(Inv, chest, "crate"), 5, "in the chest")
+    end)
+
+    T.test("something the client only foresaw is still dropped when the server gives it its own id while the mouse carries it", function()
+        local world, _, client, ply, Inv, panel, C = opened()
+        local env = client.env
+        ply.ammo.SMG1 = 30
+        Inv.SendState(ply)
+        world:Flush()
+        C.UnequipAmmo("SMG1", 30, 12)
+        panel:Rebuild()
+        T.eq(string.sub(tostring(panel._bySlot[12].id), 1, 1), "~", "foreseen")
+        local fx, fy = center(panel:_CellRect(12))
+        hover(client, panel, fx, fy)
+        client.mouse.down[env.MOUSE_LEFT] = true
+        panel:OnMousePressed(env.MOUSE_LEFT)
+        hover(client, panel, fx + 30, fy + 30)
+        world:Flush() -- the server answers meanwhile
+        panel:Rebuild()
+        T.truthy(string.sub(tostring(panel._bySlot[12].id), 1, 1) ~= "~", "the server's id now")
+        hover(client, panel, center(panel:_CellRect(20)))
+        -- the button let go: the game may run the think of the panel before telling it
+        client.mouse.down[env.MOUSE_LEFT] = false
+        panel:Think()
+        panel:OnMouseReleased(env.MOUSE_LEFT)
+        world:Flush()
+        T.eq(Inv.At(ply, 20) and Inv.At(ply, 20).class, "SMG1", "dropped where the mouse let it go")
     end)
 end

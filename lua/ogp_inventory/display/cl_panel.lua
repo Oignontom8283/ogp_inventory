@@ -114,6 +114,20 @@ local function groupOf(slot)
     return math.floor(n)
 end
 
+-- What is in a cell is still what the mouse picked up: the same item, or the same stack of the same thing (an item the client only foresaw gets
+-- the server's own id when the server answers, maybe while the mouse carries it).
+local function sameThing(item, picked)
+    if not item or not picked then return false end
+    if item.id == picked.id then return true end
+    if item.class ~= picked.class or item.name ~= picked.name or item.category ~= picked.category then return false end
+    -- the same stack; or, for what was only foreseen, the same thing (its stack key was the client's guess, the server has its own)
+    return (picked.stack ~= nil and item.stack == picked.stack) or string.sub(tostring(picked.id), 1, 1) == "~"
+end
+
+local function snapshot(item)
+    return item and { id = item.id, stack = item.stack, class = item.class, name = item.name, category = item.category } or nil
+end
+
 local function positionOf(pos)
     local n = tonumber(pos)
     if not n or n ~= n or n == math.huge or n == -math.huge then return 0 end
@@ -831,13 +845,13 @@ function Inventory.DefinePanel(ui)
                 end
             end
 
-            -- where a drop would land
-            local accent = P.accent
-            if self._dropTarget == "shelf" then outline(r.panels.hot.well, accent, 2) end
-            if self._dropTarget == "ammo" then outline(r.panels.ammo.well, accent, 2) end
-            if self._dropCell then
-                local rect = self._dropCell.side == "inv" and self:_CellRect(self._dropCell.slot) or self:_CtrRect(self._dropCell.slot)
-                if rect then outline(rect, accent, 2) end
+            -- where what is carried cannot go: framed in red (where it can go, nothing is drawn)
+            local refused = self._refusedAt
+            if refused and refused.rect then
+                local c = P.danger
+                surface.SetDrawColor(c.r, c.g, c.b, 40)
+                surface.DrawRect(refused.rect.x, refused.rect.y, refused.rect.w, refused.rect.h)
+                outline(refused.rect, c, 2)
             end
         end,
 
@@ -939,7 +953,7 @@ function Inventory.DefinePanel(ui)
             return self:_SlotAt(x, y)
         end,
 
-        -- Where a dragged thing would land.
+        -- Where a dragged thing would land: "cell", "ccell" (with the cell), "shelf", "ammo", "outside", or "none".
         _Target = function(self, x, y)
             local r = self._rects
             local w, h = self:GetSize()
@@ -953,34 +967,148 @@ function Inventory.DefinePanel(ui)
             return "none"
         end,
 
-        -- What the dragged thing may be dropped on, to show it only where the drop does something.
-        _Acceptable = function(self, drag, target)
-            local entry = drag.entry
-            if entry.kind == "cell" and entry.item then
-                if target == "shelf" then return entry.item.category == "weapons" end
-                if target == "ammo" then return entry.item.category == "ammo" end
-            end
-            return false
+        -- The place under the mouse, for a drop: { side = "inv" | "ctr", slot } (slot nil: between the cells of that grid, wherever there is
+        -- room), { zone = "shelf" | "ammo" | "outside" }, or nil (nothing there). `rect` is what would be framed.
+        _PlaceAt = function(self, x, y)
+            local r = self._rects
+            if not r.panels then return nil end
+            local target, slot = self:_Target(x, y)
+            if target == "cell" then return { side = "inv", slot = slot, rect = self:_CellRect(slot) } end
+            if target == "ccell" then return { side = "ctr", slot = slot, rect = self:_CtrRect(slot) } end
+            if target == "shelf" then return { zone = "shelf", rect = r.panels.hot.well } end
+            if target == "ammo" then return { zone = "ammo", rect = r.panels.ammo.well } end
+            if target == "outside" then return { zone = "outside" } end
+            if inside(r.panels.inv.body, x, y) then return { side = "inv", rect = r.panels.inv.well } end
+            if r.panels.ctr and Client.GetState().container and inside(r.panels.ctr.body, x, y) then return { side = "ctr", rect = r.panels.ctr.well } end
+            return nil
         end,
 
+        -- What the mouse carries, as it is now: { side = "inv" | "ctr" | "hot" | "ammo", slot, item, class, name, category }. nil: it is
+        -- no longer there (the server moved things meanwhile).
+        _Carried = function(self, drag)
+            local e = drag.entry
+            if e.kind == "cell" or e.kind == "ccell" then
+                local side = e.kind == "ccell" and "ctr" or "inv"
+                local item = (side == "ctr" and self._ctrBySlot or self._bySlot)[e.slot]
+                if not sameThing(item, drag.picked) then return nil end
+                return { side = side, slot = e.slot, item = item, category = item.category, class = item.class }
+            elseif e.kind == "tile" then
+                for _, weapon in ipairs(Client.GetState().weapons) do
+                    if weapon.class == e.weapon.class then return { side = "hot", class = weapon.class, category = "weapons" } end
+                end
+            elseif e.kind == "ammo" then
+                for _, ammo in ipairs(Client.GetState().ammo) do
+                    if ammo.name == e.ammo.name and ammo.count > 0 then return { side = "ammo", name = ammo.name, class = ammo.name, category = "ammo" } end
+                end
+            end
+            return nil
+        end,
+
+        -- What a drop of what is carried on `place` does. nil: nothing (on itself, or where it means nothing: nothing is framed either);
+        -- { ok = true, act = function }; { ok = false, reason = "..." }: refused, framed in red, and said if it is dropped there.
+        -- The frame and the drop both come from here: what is framed red is never done, what is not framed is done.
+        _Plan = function(self, drag, place)
+            if not place then return nil end
+            local c = self:_Carried(drag)
+            if not c then return nil end
+            local state = Client.GetState()
+            local container = state.container
+            local count = drag.count or 1
+            local function ok(act) return { ok = true, act = act } end
+            local function no(reason) return { ok = false, reason = reason } end
+            local function chestRefuses()
+                if not container then return "no chest is open" end
+                if container.noInput then return "nothing can be put in there" end
+                if container.categories and not container.categories[c.category] then return "that cannot go in there" end
+            end
+            local function carriesWeapon(class)
+                for _, weapon in ipairs(state.weapons) do if weapon.class == class then return true end end
+                return false
+            end
+            -- room in the inventory for what comes from the chest, the hot bar or the ammunition
+            local function roomFor(category, class)
+                if Inventory.Grid.FirstFree(state.items, state.cells) then return true end
+                if category == "ammo" then
+                    for _, item in ipairs(state.items) do
+                        if item.category == "ammo" and item.class == class and item.count < (tonumber(item.max) or math.huge) then return true end
+                    end
+                end
+                return false
+            end
+
+            if place.zone == "outside" then
+                if c.side == "inv" then return ok(function() Client.UseSlot(c.slot, "place", count) end) end
+                return nil
+            end
+
+            if place.zone == "shelf" or place.zone == "ammo" then
+                local wanted = place.zone == "shelf" and "weapons" or "ammo"
+                if (place.zone == "shelf" and c.side == "hot") or (place.zone == "ammo" and c.side == "ammo") then return nil end
+                if c.category ~= wanted then
+                    return no(wanted == "weapons" and "only weapons go on the hot bar" or "only ammunition goes there")
+                end
+                if c.side == "hot" or c.side == "ammo" then return no("that goes in the inventory or in a chest") end
+                if wanted == "weapons" and carriesWeapon(c.class) then return no("you already carry that weapon") end
+                local n = wanted == "weapons" and 1 or count
+                if c.side == "inv" then return ok(function() Client.UseSlot(c.slot, "equip", n) end) end
+                -- from the chest: into the inventory, and equipped from there
+                if not roomFor(c.category, c.class) then return no("your inventory is full") end
+                return ok(function()
+                    self:_ThroughInventory(function() Client.MoveBetween("ctr", c.slot, "inv", nil, n) end, function(item, grown)
+                        Client.UseSlot(item.slot, "equip", wanted == "weapons" and 1 or grown)
+                    end)
+                end)
+            end
+
+            -- a grid
+            local to, slot = place.side, place.slot
+            if c.side == "inv" or c.side == "ctr" then
+                if to == c.side and (slot == nil or slot == c.slot) then return nil end
+                if to == "ctr" and c.side == "inv" then
+                    local why = chestRefuses()
+                    if why then return no(why) end
+                end
+                return ok(function() Client.MoveBetween(c.side, c.slot, to, slot, count) end)
+            end
+            -- from the hot bar or the ammunition
+            local function putAway(at)
+                if c.side == "hot" then Client.StoreWeapon(c.class, at) else Client.UnequipAmmo(c.name, count, at) end
+            end
+            if not roomFor(c.category, c.class) then return no("your inventory is full") end
+            if to == "inv" then return ok(function() putAway(slot) end) end
+            local why = chestRefuses()
+            if why then return no(why) end
+            -- to the chest: through the inventory, as it is on the screen already
+            return ok(function()
+                self:_ThroughInventory(function() putAway(nil) end, function(item, grown)
+                    Client.MoveBetween("inv", item.slot, "ctr", slot, grown)
+                    slot = nil -- what does not fit in one goes wherever there is room
+                end)
+            end)
+        end,
+
+        -- Does `request` (something that puts things in the inventory), then `after(item, grown)` for each cell of the inventory it filled or
+        -- made grow, as the client shows it at once.
+        _ThroughInventory = function(self, request, after)
+            local before = self:_Counts()
+            request()
+            local grown = {}
+            for _, item in ipairs(Client.GetState().items) do
+                local was = before[item.slot]
+                local more = item.count - ((was and was.stack == item.stack) and was.count or 0)
+                if more > 0 then grown[#grown + 1] = { item = item, count = more } end
+            end
+            for _, g in ipairs(grown) do after(g.item, g.count) end
+        end,
+
+        -- While something is carried: what is under the mouse, framed in red if it cannot go there.
         _Dragging = function(self, x, y)
-            local drag = self._drag
-            local target, slot = self:_Target(x, y)
-            self._dropTarget = self:_Acceptable(drag, target) and target or nil
-            local entry = drag.entry
-            local from = (entry.kind == "cell" or entry.kind == "ccell") and entry.slot or nil
-            if target == "cell" or target == "ccell" then
-                local side = target == "cell" and "inv" or "ctr"
-                local fromSide = entry.kind == "ccell" and "ctr" or (entry.kind == "cell" and "inv" or nil)
-                local same = fromSide == side and from == slot
-                -- a weapon or a kind of ammunition taken from the lists lands in the inventory only
-                -- a chest that would refuse it (it takes nothing, or not that kind) does not light up
-                local container = Client.GetState().container
-                local refused = side == "ctr" and fromSide ~= "ctr" and container and
-                    (container.noInput or (container.categories and entry.item and not container.categories[entry.item.category]))
-                if not same and not refused and (target == "cell" or entry.kind == "cell" or entry.kind == "ccell") then self._dropCell = { side = side, slot = slot } else self._dropCell = nil end
+            local place = self:_PlaceAt(x, y)
+            local plan = self:_Plan(self._drag, place)
+            if plan and not plan.ok and place.rect then
+                self._refusedAt = { rect = place.rect, reason = plan.reason, side = place.side, slot = place.slot, zone = place.zone }
             else
-                self._dropCell = nil
+                self._refusedAt = nil
             end
         end,
 
@@ -1075,7 +1203,7 @@ function Inventory.DefinePanel(ui)
             self:_HideCard()
             if not self._drag then return end
             self:CaptureMouse(false)
-            self._drag, self._dropTarget, self._dropCell, self._spread = nil, nil, nil, nil
+            self._drag, self._refusedAt, self._spread = nil, nil, nil
             if self._ghost then self._ghost:SetVisible(false) end
             self:Rebuild()
         end,
@@ -1084,7 +1212,13 @@ function Inventory.DefinePanel(ui)
         Think = function(self)
             if IsValid(self._card) then self._card:Tick() end
             local drag = self._drag
-            if drag and SysTime() - drag.at > 0.25 and not input.IsMouseDown(drag.button) then self:CancelDrag() end
+            if drag and not input.IsMouseDown(drag.button) then
+                -- the release may be told after this think: given up only when the button has stayed up a moment without the panel knowing
+                drag.upSince = drag.upSince or SysTime()
+                if SysTime() - drag.at > 0.25 and SysTime() - drag.upSince > 0.2 then self:CancelDrag() end
+            elseif drag then
+                drag.upSince = nil
+            end
             -- a button let go out of our sight
             if self._spread and not input.IsMouseDown(MOUSE_RIGHT) then self._spread = nil end
             if self._sweep and not input.IsMouseDown(self._sweep.button) then
@@ -1126,7 +1260,7 @@ function Inventory.DefinePanel(ui)
             local count = total
             if code == MOUSE_RIGHT then count = math.max(1, math.ceil(total / 2))
             elseif (KEY_LCONTROL and input.IsKeyDown(KEY_LCONTROL)) or (KEY_RCONTROL and input.IsKeyDown(KEY_RCONTROL)) then count = 1 end
-            self._drag = { entry = entry, count = count, button = code, x = x, y = y, started = false, at = SysTime(), itemId = entry.item and entry.item.id }
+            self._drag = { entry = entry, count = count, button = code, x = x, y = y, started = false, at = SysTime(), picked = snapshot(entry.item) }
             self:CaptureMouse(true)
         end,
 
@@ -1144,7 +1278,7 @@ function Inventory.DefinePanel(ui)
             self._spread = nil
             self:CaptureMouse(false)
             self._drag = nil
-            self._dropTarget, self._dropCell = nil, nil
+            self._refusedAt = nil
             if self._ghost then self._ghost:SetVisible(false) end
 
             local x, y = self:GetCursor()
@@ -1196,36 +1330,9 @@ function Inventory.DefinePanel(ui)
         -- What a drop does ----------------------------------------------------------------------------------------------------------------------------
 
         _Drop = function(self, drag, x, y)
-            local target, slot = self:_Target(x, y)
-            local entry = drag.entry
-            if entry.kind == "cell" then
-                -- the item that was picked up must still be in its cell: the server may have moved things while the mouse was carrying it
-                local item = self._bySlot[entry.slot]
-                if not item or item.id ~= drag.itemId then return end
-                if target == "cell" then
-                    Client.Move(item.slot, slot, drag.count)
-                elseif target == "ccell" then
-                    Client.MoveBetween("inv", item.slot, "ctr", slot, drag.count)
-                elseif target == "shelf" then
-                    if item.category == "weapons" then Client.UseSlot(item.slot, "equip", 1) end
-                elseif target == "ammo" then
-                    if item.category == "ammo" then Client.UseSlot(item.slot, "equip", drag.count) end
-                elseif target == "outside" then
-                    Client.UseSlot(item.slot, "place", drag.count)
-                end
-            elseif entry.kind == "ccell" then
-                local item = self._ctrBySlot[entry.slot]
-                if not item or item.id ~= drag.itemId then return end
-                if target == "cell" then
-                    Client.MoveBetween("ctr", item.slot, "inv", slot, drag.count)
-                elseif target == "ccell" then
-                    Client.MoveBetween("ctr", item.slot, "ctr", slot, drag.count)
-                end
-            elseif entry.kind == "tile" then
-                if target == "cell" then Client.StoreWeapon(entry.weapon.class, slot) end
-            elseif entry.kind == "ammo" then
-                if target == "cell" then Client.UnequipAmmo(entry.ammo.name, drag.count, slot) end
-            end
+            local plan = self:_Plan(drag, self:_PlaceAt(x, y))
+            if not plan then return end
+            if plan.ok then plan.act() elseif Client.Refuse then Client.Refuse(plan.reason) end
         end,
 
         -- The entry under the mouse: an item of a grid, a weapon, a kind of ammunition. nil: nothing (an empty cell has nothing).
@@ -1277,33 +1384,26 @@ function Inventory.DefinePanel(ui)
                 if state.container then Client.MoveBetween("inv", entry.slot, "ctr", nil, item.count)
                 elseif item.category == "weapons" then Client.UseSlot(item.slot, "equip", 1)
                 elseif item.category == "ammo" then Client.UseSlot(item.slot, "equip", item.count) end
-            elseif entry.kind == "tile" then
-                local before = self:_Counts()
-                Client.StoreWeapon(entry.weapon.class)
-                if state.container then self:_SendOn(before, 1) end
-            elseif entry.kind == "ammo" then
-                local before, count = self:_Counts(), entry.ammo.count
-                Client.UnequipAmmo(entry.ammo.name, count)
-                if state.container then self:_SendOn(before, count) end
-            end
-        end,
-
-        -- How many there are in each cell of the inventory, by item (to see what a request changed).
-        _Counts = function(self)
-            local counts = {}
-            for _, item in ipairs(Client.GetState().items) do counts[item.id] = item.count end
-            return counts
-        end,
-
-        -- What a request has just put in the inventory (a weapon put away, ammunition put away) goes on to the chest, as it is on the screen
-        -- already: the cell that is new or has grown since `before`.
-        _SendOn = function(self, before, count)
-            for _, item in ipairs(Client.GetState().items) do
-                if before[item.id] == nil or item.count > before[item.id] then
-                    Client.MoveBetween("inv", item.slot, "ctr", nil, math.min(count, item.count - (before[item.id] or 0)))
+            elseif entry.kind == "tile" or entry.kind == "ammo" then
+                local function putAway()
+                    if entry.kind == "tile" then Client.StoreWeapon(entry.weapon.class) else Client.UnequipAmmo(entry.ammo.name, entry.ammo.count) end
+                end
+                local container = state.container
+                local category = entry.kind == "tile" and "weapons" or "ammo"
+                if not container or container.noInput or (container.categories and not container.categories[category]) then
+                    putAway() -- no chest, or one that would not take it: it stays in the inventory
                     return
                 end
+                self:_ThroughInventory(putAway, function(item, grown) Client.MoveBetween("inv", item.slot, "ctr", nil, grown) end)
             end
+        end,
+
+        -- What is in each cell of the inventory, by cell (to see what a request changed; the ids of the chest and of the inventory are not
+        -- of one list, and may be the same).
+        _Counts = function(self)
+            local counts = {}
+            for _, item in ipairs(Client.GetState().items) do counts[item.slot] = { stack = item.stack, count = item.count } end
+            return counts
         end,
 
         -- The right button while something is carried: one of it in the cell under the mouse (an empty one, or a stack of the same kind with
@@ -1320,7 +1420,7 @@ function Inventory.DefinePanel(ui)
             local key = toSide .. ":" .. slot
             if spread.done[key] then return end
             local src = (fromSide == "ctr" and self._ctrBySlot or self._bySlot)[entry.slot]
-            if not src or src.id ~= drag.itemId then return end
+            if not sameThing(src, drag.picked) then return end
             local there = (toSide == "ctr" and self._ctrBySlot or self._bySlot)[slot]
             if there and (there.stack ~= src.stack or there.count >= (tonumber(there.max) or math.huge)) then return end
             spread.done[key] = true

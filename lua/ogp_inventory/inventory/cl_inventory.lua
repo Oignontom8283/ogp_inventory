@@ -390,6 +390,9 @@ local function refuse(text)
     hook.Run("OGPInventory.Message", false, text)
 end
 
+-- Says that something cannot be done (a message, a sound), once even when asked many times in a row.
+Client.Refuse = refuse
+
 function Client.MoveBetween(fromSide, from, toSide, to, count)
     if fromSide == "inv" and toSide == "inv" then return Client.Move(from, to, count) end
     if not state.container or (fromSide ~= "inv" and fromSide ~= "ctr") or (toSide ~= "inv" and toSide ~= "ctr") then return end
