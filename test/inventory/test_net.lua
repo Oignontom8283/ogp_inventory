@@ -111,10 +111,10 @@ return function(T, Mock, root, coreRoot)
         local C = client.env.OGP.Inventory.Client
         local frozen = prop(server.env)
         frozen:GetPhysicsObject():EnableMotion(false)
-        for _ = 1, 60 do C.Take(frozen) end
+        for _ = 1, 120 do C.Take(frozen) end
         world:Flush()
-        T.truthy(#client.notifications <= 41, "only a burst is served: " .. #client.notifications)
-        T.truthy(#client.notifications >= 30)
+        T.truthy(#client.notifications <= 81, "only a burst is served: " .. #client.notifications)
+        T.truthy(#client.notifications >= 60)
     end)
 
     T.test("one player cannot touch the inventory of another", function()

@@ -1283,7 +1283,7 @@ return function(T, Mock, root, coreRoot)
         panel:OnMouseReleased(env.MOUSE_RIGHT)
         local labels = {}
         for _, o in ipairs(client.lastMenu.options) do labels[#labels + 1] = o.text end
-        T.eq(table.concat(labels, ","), "Take,Take half,Take one")
+        T.eq(table.concat(labels, ","), "Take,Take half,Take one,Split in two")
         client.lastMenu.options[3]:Click()
         world:Flush()
         local total = 0
@@ -1380,5 +1380,156 @@ return function(T, Mock, root, coreRoot)
         local x, y = center(panel:_CellRect(1))
         hover(client, panel, x, y)
         T.eq(drawing(), before, "nothing lights up under the mouse")
+    end)
+
+    -- The ways of the games: shift, the right button while carrying, the mouse held over the cells.
+
+    local function slotsOf(state)
+        local list = {}
+        for _, it in ipairs(state.items) do list[it.slot] = it.name .. "x" .. it.count end
+        return list
+    end
+
+    T.test("shift and a click sends a stack to the chest at once, and with the button held every cell the mouse goes over follows", function()
+        local world, _, client, ply, Inv, panel, C, chest = withChest()
+        local env = client.env
+        panel:SetSize(1240, 640)
+        panel:Rebuild()
+        client.keysDown[env.KEY_LSHIFT] = true
+        local x1, y1 = center(panel:_CellRect(1))
+        hover(client, panel, x1, y1)
+        client.mouse.down[env.MOUSE_LEFT] = true
+        panel:OnMousePressed(env.MOUSE_LEFT)
+        T.eq(slotsOf(C.GetState())[1], nil, "gone from the screen at once, before the server answers")
+        local x2, y2 = center(panel:_CellRect(2))
+        hover(client, panel, (x1 + x2) / 2, y1)
+        hover(client, panel, x2, y2)
+        hover(client, panel, x1, y1) -- back over the first cell: nothing more happens
+        world.time = world.time + 1
+        panel:Think()
+        client.mouse.down[env.MOUSE_LEFT] = false
+        panel:OnMouseReleased(env.MOUSE_LEFT)
+        client.keysDown[env.KEY_LSHIFT] = nil
+        world:Flush()
+        T.eq(Inv.At(ply, 1), nil)
+        T.eq(Inv.At(ply, 2), nil, "the barrel followed")
+        local names = {}
+        for _, it in ipairs(Inv.Containers.Items(chest)) do names[it.name] = it.count end
+        T.eq(names.crate, 5)
+        T.eq(names.barrel, 1)
+        T.eq(names.brick, 8)
+        T.eq(panel._sweep, nil)
+        T.eq(world.captured, nil, "the mouse is given back")
+
+        -- and back: shift and a click on the chest
+        panel:Rebuild()
+        local crate = entryOf(panel, "ccell", function(e) return e.item.name == "crate" end)
+        client.keysDown[env.KEY_LSHIFT] = true
+        hover(client, panel, center(crate.rect))
+        panel:OnMousePressed(env.MOUSE_LEFT)
+        panel:OnMouseReleased(env.MOUSE_LEFT)
+        client.keysDown[env.KEY_LSHIFT] = nil
+        world:Flush()
+        local back = 0
+        for _, it in ipairs(Inv.Items(ply)) do if it.name == "crate" then back = back + it.count end end
+        T.eq(back, 5)
+    end)
+
+    T.test("shift and a click without a chest equips a weapon, and puts a weapon of the hot bar back", function()
+        local world, _, client, ply, Inv, panel, C = opened()
+        local env = client.env
+        client.keysDown[env.KEY_LSHIFT] = true
+        hover(client, panel, center(panel:_CellRect(3)))
+        panel:OnMousePressed(env.MOUSE_LEFT)
+        panel:OnMouseReleased(env.MOUSE_LEFT)
+        T.eq(C.GetState().weapons[1] and C.GetState().weapons[1].class, "weapon_pistol", "equipped at once")
+        world:Flush()
+        panel:Rebuild()
+        local tile = entryOf(panel, "tile")
+        hover(client, panel, center(tile.rect))
+        panel:OnMousePressed(env.MOUSE_LEFT)
+        panel:OnMouseReleased(env.MOUSE_LEFT)
+        client.keysDown[env.KEY_LSHIFT] = nil
+        world:Flush()
+        local found = false
+        for _, it in ipairs(Inv.Items(ply)) do if it.class == "weapon_pistol" then found = true end end
+        T.truthy(found, "back in the inventory")
+    end)
+
+    T.test("carrying a stack, the right button puts one in each cell the mouse goes over; what is left lands where the mouse is let go", function()
+        local world, _, client, ply, Inv, panel, C = opened()
+        local env = client.env
+        local fx, fy = center(panel:_CellRect(1))
+        hover(client, panel, fx, fy)
+        client.mouse.down[env.MOUSE_LEFT] = true
+        panel:OnMousePressed(env.MOUSE_LEFT)
+        hover(client, panel, center(panel:_CellRect(10)))
+        client.mouse.down[env.MOUSE_RIGHT] = true
+        panel:OnMousePressed(env.MOUSE_RIGHT)
+        T.eq(slotsOf(C.GetState())[10], "cratex1", "one in the cell at once")
+        hover(client, panel, center(panel:_CellRect(11)))
+        hover(client, panel, center(panel:_CellRect(11)))
+        hover(client, panel, center(panel:_CellRect(12)))
+        hover(client, panel, center(panel:_CellRect(2))) -- the barrel: another kind, nothing goes there
+        world.time = world.time + 1
+        panel:Think()
+        T.truthy(panel._drag, "still carrying")
+        T.eq(panel._ghost.count, 2, "the cell that follows the mouse says how many are left")
+        client.mouse.down[env.MOUSE_RIGHT] = false
+        panel:OnMouseReleased(env.MOUSE_RIGHT)
+        hover(client, panel, center(panel:_CellRect(13)))
+        T.eq(slotsOf(C.GetState())[13], nil, "the right button let go: nothing more is put")
+        client.mouse.down[env.MOUSE_LEFT] = false
+        panel:OnMouseReleased(env.MOUSE_LEFT)
+        world:Flush()
+        T.eq(Inv.At(ply, 10).count, 1)
+        T.eq(Inv.At(ply, 11).count, 1, "once per cell")
+        T.eq(Inv.At(ply, 12).count, 1)
+        T.eq(Inv.At(ply, 2).name, "barrel")
+        T.eq(Inv.At(ply, 2).count, 1)
+        T.eq(Inv.At(ply, 13).count, 2, "the rest")
+        T.eq(Inv.At(ply, 1), nil)
+    end)
+
+    T.test("the last one put by the right button ends the drag", function()
+        local world, _, client, ply, Inv, panel = opened()
+        local env = client.env
+        hover(client, panel, center(panel:_CellRect(2))) -- the barrel: one
+        client.mouse.down[env.MOUSE_LEFT] = true
+        panel:OnMousePressed(env.MOUSE_LEFT)
+        hover(client, panel, center(panel:_CellRect(10)))
+        client.mouse.down[env.MOUSE_RIGHT] = true
+        panel:OnMousePressed(env.MOUSE_RIGHT)
+        T.eq(panel._drag, nil)
+        T.falsy(panel._ghost:IsVisible())
+        T.eq(world.captured, nil)
+        hover(client, panel, center(panel:_CellRect(11)))
+        client.mouse.down[env.MOUSE_RIGHT] = false
+        client.mouse.down[env.MOUSE_LEFT] = false
+        panel:OnMouseReleased(env.MOUSE_RIGHT)
+        panel:OnMouseReleased(env.MOUSE_LEFT)
+        world:Flush()
+        T.eq(Inv.At(ply, 10).name, "barrel")
+        T.eq(Inv.At(ply, 11), nil)
+    end)
+
+    T.test("the right button offers to split a stack in two, the half going to the first empty cell", function()
+        local world, _, client, ply, Inv, panel = opened()
+        local env = client.env
+        hover(client, panel, center(panel:_CellRect(1)))
+        panel:OnMousePressed(env.MOUSE_RIGHT)
+        panel:OnMouseReleased(env.MOUSE_RIGHT)
+        local split
+        for _, o in ipairs(client.lastMenu.options) do if o.text == "Split in two" then split = o end end
+        T.truthy(split, "offered for a stack")
+        split:Click()
+        world:Flush()
+        T.eq(Inv.At(ply, 1).count, 3)
+        T.eq(Inv.At(ply, 5).name, "crate")
+        T.eq(Inv.At(ply, 5).count, 2)
+        hover(client, panel, center(panel:_CellRect(2)))
+        panel:OnMousePressed(env.MOUSE_RIGHT)
+        panel:OnMouseReleased(env.MOUSE_RIGHT)
+        for _, o in ipairs(client.lastMenu.options) do T.falsy(o.text == "Split in two", "not for one") end
     end)
 end

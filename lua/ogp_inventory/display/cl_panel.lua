@@ -69,6 +69,10 @@ local function hasModel(model)
     return type(model) == "string" and model ~= "" and string.lower(model) ~= "models/error.mdl"
 end
 
+local function shiftDown()
+    return (KEY_LSHIFT and input.IsKeyDown(KEY_LSHIFT)) or (KEY_RSHIFT and input.IsKeyDown(KEY_RSHIFT)) or false
+end
+
 -- How many there are in what an entry shows (a cell, a weapon, a kind of ammunition).
 local function totalOf(entry)
     if entry.kind == "cell" or entry.kind == "ccell" then return entry.item.count end
@@ -790,7 +794,8 @@ function Inventory.DefinePanel(ui)
                 local name = OGP.Keys and OGP.Keys.GetBindingName and OGP.Keys.GetBindingName("ogp_inventory.open")
                 if type(name) == "string" and name ~= "" then rightText = string.upper(name) .. "  close" end
                 local rightW = rightText and (Skin.Measure(labelFont, rightText) + px(16)) or 0
-                local hints = { { "DRAG", "move" }, { "R-DRAG", "half" }, { "CTRL", "one" }, { "DBL-CLICK", state.container and "send across" or "equip" } }
+                local hints = { { "DRAG", "move" }, { "R-DRAG", "half" }, { "CTRL", "one" }, { "SHIFT", state.container and "send across" or "equip" },
+                    { "R-CLICK", "one per cell" }, { "DBL-CLICK", state.container and "send across" or "equip" } }
                 for _, hint in ipairs(hints) do
                     local kw = math.max(px(18), Skin.Measure(keyFont, hint[1]) + px(12))
                     local lw = Skin.Measure(labelFont, hint[2])
@@ -967,6 +972,15 @@ function Inventory.DefinePanel(ui)
                 if drag.started then
                     self:_MoveGhost(x, y)
                     self:_Dragging(x, y)
+                    if self._spread then self:_SpreadAt(x, y) end
+                end
+                return
+            end
+            if self._sweep then
+                local entry = self:_EntryAt(x, y)
+                if entry and not self._sweep.done[entryKey(entry)] then
+                    self._sweep.done[entryKey(entry)] = true
+                    self:_QuickMove(entry)
                 end
                 return
             end
@@ -1033,7 +1047,7 @@ function Inventory.DefinePanel(ui)
             self:_HideCard()
             if not self._drag then return end
             self:CaptureMouse(false)
-            self._drag, self._dropTarget, self._dropCell = nil, nil, nil
+            self._drag, self._dropTarget, self._dropCell, self._spread = nil, nil, nil, nil
             if self._ghost then self._ghost:SetVisible(false) end
             self:Rebuild()
         end,
@@ -1043,22 +1057,37 @@ function Inventory.DefinePanel(ui)
             if IsValid(self._card) then self._card:Tick() end
             local drag = self._drag
             if drag and SysTime() - drag.at > 0.25 and not input.IsMouseDown(drag.button) then self:CancelDrag() end
+            -- a button let go out of our sight
+            if self._spread and not input.IsMouseDown(MOUSE_RIGHT) then self._spread = nil end
+            if self._sweep and not input.IsMouseDown(self._sweep.button) then
+                self._sweep = nil
+                self:CaptureMouse(false)
+            end
         end,
 
         OnMousePressed = function(self, code)
             local x, y = self:GetCursor()
-            local hit = self:_Hit(x, y)
-            local entry
-            if type(hit) == "number" then
-                for _, e in ipairs(self._entries) do
-                    if e.kind == "cell" and e.slot == hit then entry = e break end
+            -- something is carried: the right button puts one in each cell the mouse goes over (as long as it is held)
+            if self._drag then
+                if self._drag.started and self._drag.button == MOUSE_LEFT and code == MOUSE_RIGHT then
+                    self._spread = { done = {} }
+                    self:_SpreadAt(x, y)
                 end
-                if not entry then return end -- an empty cell has nothing to pick up
-            elseif type(hit) == "table" then
-                entry = hit
+                return
             end
+            if self._sweep then return end
+            local entry = self:_EntryAt(x, y) -- an empty cell has nothing to pick up
             if not entry then return end
             if code ~= MOUSE_LEFT and code ~= MOUSE_RIGHT then return end
+
+            -- shift and a click: to the other side at once; the button held, every cell the mouse goes over follows
+            if code == MOUSE_LEFT and shiftDown() then
+                self:_HideCard()
+                self._sweep = { button = code, done = { [entryKey(entry)] = true } }
+                self:CaptureMouse(true)
+                self:_QuickMove(entry)
+                return
+            end
 
             local total = (entry.kind == "cell" or entry.kind == "ccell") and entry.item.count or (entry.kind == "ammo" and entry.ammo.count or 1)
             local count = total
@@ -1069,8 +1098,17 @@ function Inventory.DefinePanel(ui)
         end,
 
         OnMouseReleased = function(self, code)
+            if self._spread and code == MOUSE_RIGHT then self._spread = nil return end
+            if self._sweep then
+                if code == self._sweep.button then
+                    self._sweep = nil
+                    self:CaptureMouse(false)
+                end
+                return
+            end
             local drag = self._drag
             if not drag or code ~= drag.button then return end
+            self._spread = nil
             self:CaptureMouse(false)
             self._drag = nil
             self._dropTarget, self._dropCell = nil, nil
@@ -1157,6 +1195,65 @@ function Inventory.DefinePanel(ui)
             end
         end,
 
+        -- The entry under the mouse: an item of a grid, a weapon, a kind of ammunition. nil: nothing (an empty cell has nothing).
+        _EntryAt = function(self, x, y)
+            local hit = self:_Hit(x, y)
+            if type(hit) == "number" then
+                for _, e in ipairs(self._entries) do
+                    if e.kind == "cell" and e.slot == hit then return e end
+                end
+                return nil
+            end
+            return hit
+        end,
+
+        -- Shift and a click: what is in a cell goes to the other side at once (to the chest and back when one is open; a weapon or ammunition
+        -- is equipped when none is), a weapon or ammunition carried goes back to the inventory.
+        _QuickMove = function(self, entry)
+            local state = Client.GetState()
+            if entry.kind == "ccell" then
+                local item = self._ctrBySlot[entry.slot]
+                if item then Client.MoveBetween("ctr", entry.slot, "inv", nil, item.count) end
+            elseif entry.kind == "cell" then
+                local item = self._bySlot[entry.slot]
+                if not item then return end
+                if state.container then Client.MoveBetween("inv", entry.slot, "ctr", nil, item.count)
+                elseif item.category == "weapons" then Client.UseSlot(item.slot, "equip", 1)
+                elseif item.category == "ammo" then Client.UseSlot(item.slot, "equip", item.count) end
+            elseif entry.kind == "tile" then
+                Client.StoreWeapon(entry.weapon.class)
+            elseif entry.kind == "ammo" then
+                Client.UnequipAmmo(entry.ammo.name, entry.ammo.count)
+            end
+        end,
+
+        -- The right button while something is carried: one of it in the cell under the mouse (an empty one, or a stack of the same kind with
+        -- room), once per cell. When nothing is left to carry, the drag is over.
+        _SpreadAt = function(self, x, y)
+            local drag, spread = self._drag, self._spread
+            if not (drag and drag.started and spread) or (drag.count or 0) < 1 then return end
+            local entry = drag.entry
+            if entry.kind ~= "cell" and entry.kind ~= "ccell" then return end
+            local target, slot = self:_Target(x, y)
+            if target ~= "cell" and target ~= "ccell" then return end
+            local fromSide, toSide = entry.kind == "ccell" and "ctr" or "inv", target == "ccell" and "ctr" or "inv"
+            if fromSide == toSide and slot == entry.slot then return end
+            local key = toSide .. ":" .. slot
+            if spread.done[key] then return end
+            local src = (fromSide == "ctr" and self._ctrBySlot or self._bySlot)[entry.slot]
+            if not src or src.id ~= drag.itemId then return end
+            local there = (toSide == "ctr" and self._ctrBySlot or self._bySlot)[slot]
+            if there and (there.stack ~= src.stack or there.count >= (tonumber(there.max) or math.huge)) then return end
+            spread.done[key] = true
+            drag.count = drag.count - 1
+            if IsValid(self._ghost) then self._ghost.count = drag.count end
+            Client.MoveBetween(fromSide, entry.slot, toSide, slot, 1)
+            if drag.count < 1 then
+                self:CaptureMouse(false)
+                self:CancelDrag()
+            end
+        end,
+
         -- Takes a weapon of the hot bar in hand.
         _Select = function(self, class)
             local ply = LocalPlayer()
@@ -1178,6 +1275,18 @@ function Inventory.DefinePanel(ui)
             end
         end,
 
+        -- "Split in two": half of a stack (rounded down) goes to the first empty cell of the same side.
+        _SplitOption = function(self, menu, side, entry)
+            local count = entry.item.count
+            if count < 2 then return end
+            local state = Client.GetState()
+            local items, cells = state.items, state.cells
+            if side == "ctr" then items, cells = state.container.items, state.container.cells end
+            local free = Inventory.Grid.FirstFree(items, cells)
+            if not free or free > cells then return end
+            menu:AddOption("Split in two", function() Client.MoveBetween(side, entry.slot, side, free, math.floor(count / 2)) end)
+        end,
+
         _Menu = function(self, entry)
             local menu = DermaMenu()
             if entry.kind == "cell" and entry.item then
@@ -1189,12 +1298,14 @@ function Inventory.DefinePanel(ui)
                 if Client.GetState().container then
                     menu:AddOption("Put in the chest", function() Client.MoveBetween("inv", entry.slot, "ctr", nil, entry.item.count) end)
                 end
+                self:_SplitOption(menu, "inv", entry)
             elseif entry.kind == "ccell" then
                 menu:AddOption("Take", function() Client.MoveBetween("ctr", entry.slot, "inv", nil, entry.item.count) end)
                 if entry.item.count > 1 then
                     menu:AddOption("Take half", function() Client.MoveBetween("ctr", entry.slot, "inv", nil, math.ceil(entry.item.count / 2)) end)
                     menu:AddOption("Take one", function() Client.MoveBetween("ctr", entry.slot, "inv", nil, 1) end)
                 end
+                self:_SplitOption(menu, "ctr", entry)
             elseif entry.kind == "tile" then
                 menu:AddOption("Take in hand", function() self:_Select(entry.weapon.class) end)
                 menu:AddOption("Put away", function() Client.StoreWeapon(entry.weapon.class) end)

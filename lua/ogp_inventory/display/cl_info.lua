@@ -173,10 +173,11 @@ Info.Add("ogp_inventory", function(subject, info)
         info:AddStat("Quantity", subject.count)
         if (subject.max or 1) > 1 then info:AddStat("Stack", math.min(subject.max, 99999)) end
         if subject.chest then
-            info:AddHint("Double click: take")
+            info:AddHint("Shift click: take")
         else
             for _, action in ipairs(item.actions or {}) do info:AddHint("Right click: " .. action.label) end
-            if chest then info:AddHint("Double click: put in the chest") end
+            if chest then info:AddHint("Shift click: put in the chest")
+            elseif subject.category == "weapons" or subject.category == "ammo" then info:AddHint("Shift click: equip") end
         end
     elseif subject.kind == "weapon" then
         info:SetSubtitle("Weapon")
@@ -186,11 +187,11 @@ Info.Add("ogp_inventory", function(subject, info)
         if slot and slot == slot and slot >= 0 and slot <= 99 then info:AddStat("Key", math.floor(slot) + 1, "accent") end
         if subject.active then info:AddTag("In hand", "success") end
         info:AddHint("Click: take in hand")
-        info:AddHint("Drag to the inventory: put away")
+        info:AddHint("Shift click: put away")
     elseif subject.kind == "ammo" then
         info:SetSubtitle("Ammunition")
         info:AddStat("Carried", subject.count)
-        info:AddHint("Drag to the inventory: put away")
+        info:AddHint("Shift click: put away")
     end
 end, -1000)
 

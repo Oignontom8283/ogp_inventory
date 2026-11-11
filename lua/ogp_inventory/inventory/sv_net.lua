@@ -124,7 +124,7 @@ Inventory.Reply = reply
 
 -- The requests ----------------------------------------------------------------------------------------------------------------------------------
 
-local RATE, BURST = 20, 40 -- requests a second, and how many at once: moving things around is quick
+local RATE, BURST = 40, 80 -- requests a second, and how many at once: moving things around is quick (a sweep of the mouse is one per cell)
 local buckets = {}
 
 local function allowed(ply)
