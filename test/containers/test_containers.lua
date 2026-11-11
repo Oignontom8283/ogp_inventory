@@ -168,16 +168,21 @@ return function(T, Mock, root, coreRoot)
         T.eq(layout(Inv.Containers.Items(chest)), "2:cratex5 8:barrelx1", "swapped")
     end)
 
-    T.test("a full chest, a kind it does not take, or a move with no chest open is refused, and what the client showed goes back with the reason", function()
-        local world, _, _, ply, Inv, chest, C = opened({ categories = { "ammo" } })
+    T.test("a full chest, a kind it does not take, or a move with no chest open is refused; the client knows what the chest takes and refuses at once", function()
+        local world, _, client, ply, Inv, chest, C = opened({ categories = { "ammo" } })
         T.eq(select(1, Inv.Containers.Move(ply, false, 1, true, 1)), false, "no chest open")
         open(world, Inv, ply, chest)
+        local said = #client.notifications
         C.MoveBetween("inv", 1, "ctr", 1, 5) -- crates: not ammunition
-        T.eq(layout(C.GetState().container.items), "1:cratex5", "shown at once")
+        T.eq(#C.GetState().container.items, 0, "never shown in the chest")
+        T.truthy(layout(C.GetState().items):find("1:cratex5", 1, true), "still in the inventory")
+        T.eq(#client.notifications, said + 1, "the player is told")
+        T.contains(client.notifications[#client.notifications].text, "cannot go in there")
         world:Flush()
-        T.eq(#C.GetState().container.items, 0, "and put back")
-        T.truthy(layout(C.GetState().items):find("1:cratex5", 1, true))
         T.eq(Inv.At(ply, 1).count, 5, "nothing lost on the server")
+        local ok, why = Inv.Containers.Move(ply, false, 1, true, 1, 5) -- asked of the server anyway
+        T.falsy(ok)
+        T.eq(why, "that cannot go in there")
 
         C.MoveBetween("inv", 4, "ctr", 1, 50) -- the ammunition: allowed
         world:Flush()

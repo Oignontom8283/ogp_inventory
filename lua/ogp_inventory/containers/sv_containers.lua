@@ -189,6 +189,17 @@ Containers.Publish = publish
 
 Containers.CleanItems = cleanItems
 
+-- A copy of a container (the duplicator copies the fields of the entity onto the new one): it is a new container, not the same one. It does
+-- not share the key of the contents (both would be one storage), it is not the permanent one, and it belongs to the player who made it. Its
+-- contents come with the duplicator modifier (sv_permanent.lua), as a copy.
+function Containers.ForgetCopy(ent)
+    ent.OGPContainerKey, ent.OGPPermanentId, ent.OGPPermanent = nil, nil, nil
+    ent.OGPOwnerKind, ent.OGPOwnerValue, ent.OGPLidAngle = nil, nil, nil
+    local store = stores[ent]
+    if store then store.key = nil end
+    publish(ent)
+end
+
 -- Keeps a container under a key (its contents then survive a restart, and the removal of the entity), or lets that go (nil).
 function Containers.SetKey(ent, key)
     local store = Containers.Get(ent)
@@ -238,6 +249,7 @@ function Containers.Get(ent)
         allowed = {}
         for _, id in ipairs(def.categories) do allowed[id] = true end
     end
+    store.allowed = allowed
     store.holder = {
         inv = store.inv,
         cells = function() return Inventory.Grid.Cells(store.inv.items, store.cellCount) end,
@@ -354,7 +366,7 @@ function Containers.WhyNot(ply, ent)
     if not IsValid(ent) then return "there is nothing there" end
     local def = Containers.Find(ent)
     if not def then return "that is not a chest" end
-    if ply:GetPos():Distance(ent:GetPos()) > Config.container_distance then return "that is too far" end
+    if Containers.DistanceTo(ply, ent) > Config.container_distance then return "that is too far" end
     local lock = ent.OGPContainerLocked
     if lock and lock.owner ~= ply then return "that is locked" end
     local whyOwner = Containers.WhyOwner and Containers.WhyOwner(ply, ent)
@@ -381,6 +393,7 @@ function Containers.Snapshot(ply, ent)
     return {
         id = ent:EntIndex(), name = store.name, cells = store.holder.cells(), items = items, ack = Inventory.Ack(ply),
         subtitle = tostring(subtitle), model = ent:GetModel(), locked = ent.OGPContainerLocked ~= nil, noInput = store.def.noInput == true,
+        categories = store.allowed and table.GetKeys and table.GetKeys(store.allowed) or (store.allowed and store.def.categories) or nil,
     }
 end
 
@@ -490,6 +503,7 @@ function Containers.Move(ply, fromChest, from, toChest, to, count)
     local source, target = holderOf(fromChest), holderOf(toChest)
     local item = Inventory.Grid.At(source.inv.items, from)
     if not item then return false, "there is nothing in that cell" end
+    if toChest and store.allowed and not store.allowed[item.category] then return false, "that cannot go in there" end
     count = math.max(1, math.min(item.count, math.floor(tonumber(count) or item.count)))
     local entry = Inventory.DeepCopy(item)
     entry.count = count
@@ -506,9 +520,10 @@ local lastUse = setmetatable({}, { __mode = "k" })
 -- A chest that appears (spawned, made by the map, by an addon) has its card at once; its owner is known a moment after it is spawned.
 hook.Add("OnEntityCreated", "OGPInventory.Containers", function(ent)
     timer.Simple(0, function()
-        if IsValid(ent) and Containers.Find(ent) then Containers.Get(ent) end
+        if not IsValid(ent) or not Containers.Find(ent) then return end
+        Containers.Get(ent)
+        timer.Simple(1, function() if IsValid(ent) then publish(ent) end end)
     end)
-    timer.Simple(1, function() if IsValid(ent) then publish(ent) end end)
 end)
 
 hook.Add("PlayerUse", "OGPInventory.Containers", function(ply, ent)

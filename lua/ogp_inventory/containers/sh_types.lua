@@ -24,6 +24,14 @@ local CATEGORY = "OGP Inventory"
 local FALLBACK = "models/props_junk/wood_crate001a.mdl"
 
 function Types.Class(id) return "ogp_ct_" .. id end
+
+-- How far a player is from a container: from their eyes to the nearest point of it (a dumpster is opened from its side, not from its middle).
+-- The server (to open, to keep open) and the client (its card, its halo) measure the same way.
+function Containers.DistanceTo(ply, ent)
+    local eye = ply.EyePos and ply:EyePos() or ply:GetPos()
+    local point = ent.NearestPoint and ent:NearestPoint(eye) or ent:GetPos()
+    return eye:Distance(point)
+end
 function Types.Get(id) return Types.list[id] end
 
 -- The entity of a type: what it needs to appear, be held by the physics and be found by the registry.
@@ -79,6 +87,16 @@ function Types.Entity(ENT, id)
     ENT.Information = def.description
     function ENT:Initialize()
         if SERVER then Containers.SetupEntity(self, def) end
+    end
+    -- at every tick while an animation plays (an anim entity's sequence only moves on when it thinks)
+    function ENT:Think()
+        if def.sequences then
+            self:NextThink(CurTime())
+            return true
+        end
+    end
+    function ENT:OnDuplicated()
+        if SERVER and Containers.ForgetCopy then Containers.ForgetCopy(self) end
     end
     ENT.SpawnFunction = spawnFunction(def)
     return ENT

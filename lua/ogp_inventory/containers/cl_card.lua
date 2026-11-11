@@ -23,7 +23,7 @@ function Card.Target()
     local tr = util.TraceLine({ start = eye, endpos = eye + ply:GetAimVector() * LOOK, filter = ply })
     local ent = tr and tr.Entity
     if not IsValid(ent) or not ent.GetNW2Bool or not ent:GetNW2Bool("OGPInv.Chest", false) then return nil end
-    if ply:GetPos():Distance(ent:GetPos()) > ent:GetNW2Int("OGPInv.Reach", 150) then return nil end
+    if Inventory.Containers.DistanceTo(ply, ent) > ent:GetNW2Int("OGPInv.Reach", 150) then return nil end
     return ent
 end
 

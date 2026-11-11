@@ -363,11 +363,26 @@ function Client.StoreWeapon(class, slot)
 end
 
 -- Moves (some of) what is in a cell of one inventory to the other, or inside the chest. `side`: "inv" or "ctr". `to` nil: wherever there is room.
+-- A refusal the client knows of without asking (the chest takes nothing, or not that): said once, not sent.
+local lastRefusal, lastRefusalAt = nil, 0
+local function refuse(text)
+    local now = SysTime()
+    if text == lastRefusal and now - lastRefusalAt < 1 then return end -- a sweep over many cells: once
+    lastRefusal, lastRefusalAt = text, now
+    if notification and notification.AddLegacy then notification.AddLegacy(text, NOTIFY_ERROR, 3) end
+    if surface and surface.PlaySound then surface.PlaySound("buttons/button10.wav") end
+    hook.Run("OGPInventory.Message", false, text)
+end
+
 function Client.MoveBetween(fromSide, from, toSide, to, count)
     if fromSide == "inv" and toSide == "inv" then return Client.Move(from, to, count) end
     if not state.container or (fromSide ~= "inv" and fromSide ~= "ctr") or (toSide ~= "inv" and toSide ~= "ctr") then return end
     if fromSide == toSide and from == to then return end
     local item = Grid.At(fromSide == "ctr" and state.container.items or state.items, from)
+    if toSide == "ctr" and fromSide ~= "ctr" then
+        if state.container.noInput then return refuse("nothing can be put in there") end
+        if item and state.container.categories and not state.container.categories[item.category] then return refuse("that cannot go in there") end
+    end
     local total = item and item.count or 1
     count = math.min(clampCount(count, total), total)
     request("cmove", { code = OP_CMOVE, fromSide = fromSide, from = from, toSide = toSide, to = to, count = count }, function()
@@ -426,9 +441,15 @@ function Client.ReceiveContainer(received)
     if received.closed then
         server.container = nil
     else
+        local categories
+        if type(received.categories) == "table" and #received.categories > 0 then
+            categories = {}
+            for _, id in ipairs(received.categories) do categories[id] = true end
+        end
         server.container = {
             id = received.id, name = tostring(received.name or "Chest"), cells = tonumber(received.cells) or 0, items = type(received.items) == "table" and received.items or {},
             subtitle = tostring(received.subtitle or ""), model = type(received.model) == "string" and received.model or nil, locked = received.locked,
+            noInput = received.noInput == true, categories = categories,
         }
         server.ack = math.max(server.ack, tonumber(received.ack) or 0)
         settle(server.ack)

@@ -974,7 +974,11 @@ function Inventory.DefinePanel(ui)
                 local fromSide = entry.kind == "ccell" and "ctr" or (entry.kind == "cell" and "inv" or nil)
                 local same = fromSide == side and from == slot
                 -- a weapon or a kind of ammunition taken from the lists lands in the inventory only
-                if not same and (target == "cell" or entry.kind == "cell" or entry.kind == "ccell") then self._dropCell = { side = side, slot = slot } else self._dropCell = nil end
+                -- a chest that would refuse it (it takes nothing, or not that kind) does not light up
+                local container = Client.GetState().container
+                local refused = side == "ctr" and fromSide ~= "ctr" and container and
+                    (container.noInput or (container.categories and entry.item and not container.categories[entry.item.category]))
+                if not same and not refused and (target == "cell" or entry.kind == "cell" or entry.kind == "ccell") then self._dropCell = { side = side, slot = slot } else self._dropCell = nil end
             else
                 self._dropCell = nil
             end
