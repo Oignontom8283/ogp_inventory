@@ -17,10 +17,16 @@ function Inventory.DefineCard(ui)
 
     local function px(n) return math.max(1, math.floor(n * Fit.ScreenScale() + 0.5)) end
 
-    -- "Right click: Place" is a key and what it does; anything else is only words.
+    -- "Right click: Place" is a key and what it does (R-CLICK, place: the words of the keys at the foot of the window); anything else is only
+    -- words.
+    local KEYS = { ["right click"] = "R-CLICK", ["double click"] = "DBL-CLICK", ["shift click"] = "SHIFT", ["click"] = "CLICK", ["right drag"] = "R-DRAG", ["drag"] = "DRAG" }
     local function splitHint(hint)
         local key, label = string.match(hint, "^(.-):%s*(.+)$")
-        if key and key ~= "" and #key <= 24 then return string.upper(key), label end
+        if key and key ~= "" and #key <= 24 then
+            local lower = string.lower(label)
+            if string.sub(label, 2) == string.sub(lower, 2) then label = lower end -- "Place" -> "place", "TNT" stays
+            return KEYS[string.lower(key)] or string.upper(key), label
+        end
         return nil, hint
     end
 
@@ -37,7 +43,7 @@ function Inventory.DefineCard(ui)
         -- Sets what the card says and works out where each part goes; its size follows.
         _Layout = function(self, spec)
             local P = Skin.Palette
-            local w = px(250)
+            local w = px(244)
             local L = { w = w, pad = px(12) }
             L.titleFont, L.subFont = Skin.Font(px(15.5), 700), Skin.Font(px(11), 600)
             L.bodyFont, L.statFont, L.valueFont = Skin.Font(px(11.5), 500), Skin.Font(px(11.5), 500), Skin.Font(px(12), 700)
@@ -81,14 +87,22 @@ function Inventory.DefineCard(ui)
                 y = y + self._extraH
             end
             y = y + px(10)
+            -- the foot: the keys one after the other on a line of 28, a new line when there is no room
             L.hints = {}
             if spec.hints and #spec.hints > 0 then
                 L.foot = y
-                for i, hint in ipairs(spec.hints) do
+                local x, line = L.pad, 0
+                for _, hint in ipairs(spec.hints) do
                     local key, label = splitHint(hint)
-                    L.hints[i] = { key = key, label = label, y = y + px(5) + (i - 1) * px(22) }
+                    local kw = key and (math.max(px(18), Skin.Measure(L.keyFont, key) + px(12)) + px(7)) or 0
+                    local width = kw + Skin.Measure(L.hintFont, label)
+                    if x > L.pad and x + width > w - L.pad then
+                        x, line = L.pad, line + 1
+                    end
+                    L.hints[#L.hints + 1] = { key = key, label = label, x = x, kw = kw, y = y + line * px(24) + px(5) }
+                    x = x + width + px(12)
                 end
-                y = y + px(10) + #spec.hints * px(22) - px(4)
+                y = y + (line + 1) * px(24) + px(4)
             end
             L.h = y
             return L
@@ -176,12 +190,12 @@ function Inventory.DefineCard(ui)
             draw.RoundedBoxEx(px(6), 2, 2, w - 4, px(3), accent, true, true, false, false)
             surface.SetDrawColor(P.line.r, P.line.g, P.line.b, 255)
             surface.DrawRect(2, L.head - 1, w - 4, 1)
-            Skin.Plate(px(10), px(12), px(40), px(40), px(5), P.cellEmpty, P.edge, 1)
+            Skin.Plate(px(10), px(12), px(40), px(40), px(5), P.iconHollow, P.edge, 1)
             local textX = px(60)
             local room = w - textX - L.pad
             Skin.Text(Skin.Fit(spec.title or "", L.titleFont, room), L.titleFont, textX, px(28), P.text, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER, true)
             if spec.subtitle then
-                Skin.Text(Skin.Fit(string.upper(spec.subtitle), L.subFont, room), L.subFont, textX, px(46), accent, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
+                Skin.Text(Skin.Fit(spec.subtitle, L.subFont, room), L.subFont, textX, px(46), accent, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
             end
             if not (IsValid(self._icon) and self._icon:IsVisible()) and spec.title then
                 local letter = string.upper(Fit.Head(Fit.Clean(spec.title ~= "" and spec.title or "?"), 1))
@@ -211,15 +225,15 @@ function Inventory.DefineCard(ui)
             end
             -- the foot: the keys and what they do
             if L.foot then
-                draw.RoundedBoxEx(px(6), 2, L.foot, w - 4, h - L.foot - 2, P.well, false, false, true, true)
+                draw.RoundedBoxEx(px(6), 2, L.foot, w - 4, h - L.foot - 2, P.cardFoot, false, false, true, true)
                 for _, hint in ipairs(L.hints) do
-                    local x, capH = L.pad, px(17)
+                    local x, capH = hint.x, px(18)
                     local cy = hint.y + capH / 2
                     if hint.key then
-                        local kw = Skin.Measure(L.keyFont, hint.key) + px(12)
+                        local kw = hint.kw - px(7)
                         Skin.Plate(x, hint.y, kw, capH, px(4), P.head, P.edge, 1)
                         Skin.Text(hint.key, L.keyFont, x + kw / 2, cy, P.text, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
-                        x = x + kw + px(7)
+                        x = x + hint.kw
                     end
                     Skin.Text(Skin.Fit(hint.label, L.hintFont, w - x - L.pad), L.hintFont, x, cy, P.muted, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER, true)
                 end

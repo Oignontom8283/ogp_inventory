@@ -605,7 +605,7 @@ return function(T, Mock, root, coreRoot)
         local joined = table.concat(texts, "|")
         T.contains(joined, "crate")
         T.contains("|" .. joined .. "|", "|Quantity|5|Stack|64|", "the figures")
-        T.contains(joined, "Right click: Place", "and what the keys do")
+        T.contains(joined, "Right click: more", "and what the keys do")
         panel:OnCursorExited()
         T.falsy((tooltip(world, client)), "it goes with the mouse")
 

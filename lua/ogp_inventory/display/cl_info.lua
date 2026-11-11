@@ -175,9 +175,9 @@ Info.Add("ogp_inventory", function(subject, info)
         if subject.chest then
             info:AddHint("Shift click: take")
         else
-            for _, action in ipairs(item.actions or {}) do info:AddHint("Right click: " .. action.label) end
             if chest then info:AddHint("Shift click: put in the chest")
-            elseif subject.category == "weapons" or subject.category == "ammo" then info:AddHint("Shift click: equip") end
+            elseif subject.category == "weapons" or subject.category == "ammo" then info:AddHint("Double click: equip") end
+            if #(item.actions or {}) > 0 then info:AddHint("Right click: more") end
         end
     elseif subject.kind == "weapon" then
         info:SetSubtitle("Weapon")
