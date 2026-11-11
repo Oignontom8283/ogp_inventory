@@ -10,7 +10,11 @@
 --   OGP.Inventory.StoreWeapon(ply, weapon)       the weapon that is held goes in the inventory
 --
 -- Hooks: "OGPInventory.CanTake"(ply, ent) returns false (and a reason) to refuse an object; "OGPInventory.Taken"(ply, item) after one is
--- picked up; "OGPInventory.Changed"(ply) after anything changed. It is kept in garrysmod/data/ogp_inventory/players/<steamid64>.json.
+-- picked up; "OGPInventory.Changed"(ply) after anything changed.
+--
+-- How long it lasts is a setting (keep_inventory): "never" (by default: it lives in memory and is lost when the player leaves), "session" (in
+-- memory until the server stops: the player finds it when they come back), "disk" (in garrysmod/data/ogp_inventory/players/<steamid64>.json).
+-- With inventory_per_job each job has its own (the file is <steamid64>_<team>.json); clear_on_job_change empties it when the job changes.
 
 local Inventory = OGP.Inventory
 local Limits, Config = Inventory.Limits, Inventory.Config
@@ -20,32 +24,60 @@ local FOLDER = "ogp_inventory/players/"
 local SAVE_DELAY = 2
 
 local inventories = {} -- player -> { items = {...}, nextId = 1 }
+local teams = {}       -- player -> the team their inventory belongs to (with inventory_per_job)
+local session = {}     -- key -> an inventory kept in memory until the server stops (keep_inventory = session)
 local scheduled = {}
 
-local function path(ply)
+local function keep() return Config.keep_inventory end
+
+-- What an inventory is kept under: the player, and their job when each job has its own.
+local function keyOf(ply, team)
     local id = ply.SteamID64 and ply:SteamID64()
     if not id or id == "" then return nil end -- a bot has nothing to keep
-    return FOLDER .. id .. ".json"
+    if Config.inventory_per_job then return id .. "_" .. tostring(team or (ply.Team and ply:Team()) or 0) end
+    return id
+end
+
+local function path(ply, team)
+    if keep() ~= "disk" then return nil end
+    local key = keyOf(ply, team)
+    return key and (FOLDER .. key .. ".json") or nil
 end
 
 local function save(ply)
     scheduled[ply] = nil
-    local inv, file = inventories[ply], path(ply)
+    local inv, file = inventories[ply], path(ply, teams[ply])
     if not inv or not file then return end
     OGP.Files.WriteJSON(file, { format = FORMAT, nextId = inv.nextId, items = inv.items })
 end
 
 local function changed(ply)
     hook.Run("OGPInventory.Changed", ply)
-    if scheduled[ply] or not path(ply) then return end
+    if scheduled[ply] or not path(ply, teams[ply]) then return end
     scheduled[ply] = true
     timer.Simple(SAVE_DELAY, function()
         if scheduled[ply] then save(ply) end
     end)
 end
 
+-- Puts away the inventory of a player who leaves or changes job: written to its file (disk), kept in memory (session), or let go (never).
+local function putAway(ply)
+    local inv = inventories[ply]
+    if scheduled[ply] then save(ply) end
+    if inv and keep() == "session" then
+        local key = keyOf(ply, teams[ply])
+        if key then session[key] = inv end
+    end
+    inventories[ply], scheduled[ply], teams[ply] = nil, nil, nil
+end
+
 local function load(ply)
     local inv = { items = {}, nextId = 1 }
+    local key = keyOf(ply)
+    if keep() == "session" and key and session[key] then
+        inv, session[key] = session[key], nil -- taken out: it is the player's again
+        return inv
+    end
     local file = path(ply)
     local stored = file and OGP.Files.ReadJSON(file, FORMAT)
     if stored and type(stored.items) == "table" then
@@ -85,9 +117,25 @@ function Inventory.Get(ply)
     if not inv then
         inv = load(ply)
         inventories[ply] = inv
+        teams[ply] = ply.Team and ply:Team() or 0
     end
     return inv
 end
+
+-- A player who changes job: with inventory_per_job their inventory is put away and the one of the new job taken out; with clear_on_job_change it
+-- is emptied. (DarkRP and the base game mode both run this hook after the change.)
+hook.Add("OnPlayerChangedTeam", "OGPInventory", function(ply, before, after)
+    if not IsValid(ply) or not inventories[ply] then return end
+    if Config.inventory_per_job then
+        if before ~= nil then teams[ply] = before end -- put away under the job it belonged to
+        putAway(ply)
+        Inventory.Get(ply)
+        hook.Run("OGPInventory.Changed", ply)
+    elseif Config.clear_on_job_change then
+        inventories[ply].items = {}
+        changed(ply)
+    end
+end)
 
 -- The items, in the order they came in. Do not change them: use Add and Remove.
 function Inventory.Items(ply) return Inventory.Get(ply).items end
@@ -393,8 +441,7 @@ end)
 -- Keeping it ----------------------------------------------------------------------------------------------------------------------------------------
 
 hook.Add("PlayerDisconnected", "OGPInventory", function(ply)
-    if scheduled[ply] then save(ply) end
-    inventories[ply], scheduled[ply] = nil, nil
+    putAway(ply)
 end)
 
 -- Writes every inventory now (the server is stopping, or a test).

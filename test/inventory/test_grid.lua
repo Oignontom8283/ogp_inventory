@@ -156,6 +156,7 @@ return function(T, Mock, root, coreRoot)
 
     T.test("an inventory kept by an older version (no cells) is put in cells, and two items in the same cell are separated", function()
         local _, server, _, ply, Inv = setup({ deferClient = true })
+        Inv.Config.keep_inventory = "disk"
         local path = "ogp_inventory/players/" .. ply.steamid64 .. ".json"
         local function raw(id, slot)
             return { id = id, handler = "ogp_inventory.prop", class = "a" .. id, name = "A" .. id, model = "", category = "props", weight = 1, count = 1, data = {}, slot = slot }

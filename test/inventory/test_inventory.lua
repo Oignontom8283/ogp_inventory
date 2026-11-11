@@ -97,6 +97,7 @@ return function(T, Mock, root, coreRoot)
 
     T.test("the inventory is kept in a file per player and comes back when they join again", function()
         local world, server, client, ply, Inv = setup()
+        Inv.Config.keep_inventory = "disk"
         Inv.Add(ply, item(Inv, "crate", 2, 5, { Skin = 3 }))
         Inv.Add(ply, item(Inv, "barrel", 7, 1))
         world:Flush() -- the file is written a moment later
@@ -110,6 +111,7 @@ return function(T, Mock, root, coreRoot)
         server2.files, server2.dirs = server.files, server.dirs
         require("fakes").server(world2, server2.env)
         server2:Boot()
+        server2.env.OGP.Inventory.Config.keep_inventory = "disk"
         local again = world2:NewClient("alice")
         require("fakes").player(again.localPlayer, server2.env, world2)
         again:Boot()
@@ -124,6 +126,7 @@ return function(T, Mock, root, coreRoot)
 
     T.test("a damaged line of the file is left out and a category that is gone becomes Other", function()
         local world, server, _, ply, Inv = setup({ deferClient = true })
+        Inv.Config.keep_inventory = "disk"
         local path = "ogp_inventory/players/" .. ply.steamid64 .. ".json"
         server.files[path] = server.env.util.TableToJSON({
             format = 1, nextId = 5,
@@ -140,6 +143,7 @@ return function(T, Mock, root, coreRoot)
 
     T.test("a player who leaves has their inventory written and forgotten", function()
         local world, server, client, ply, Inv = setup()
+        Inv.Config.keep_inventory = "disk"
         Inv.Add(ply, item(Inv, "crate", 1, 1))
         server.env.hook.Run("PlayerDisconnected", ply)
         T.truthy(server.files["ogp_inventory/players/" .. ply.steamid64 .. ".json"], "written at once")
@@ -151,5 +155,47 @@ return function(T, Mock, root, coreRoot)
         T.eq(server.env.hook.Run("PlayerCanPickupWeapon", ply, weapon), false)
         ply.OGPGiving = 1 -- Player:Give works (the spawn menu, a loadout)
         T.eq(server.env.hook.Run("PlayerCanPickupWeapon", ply, weapon), nil, "no objection")
+    end)
+
+    T.test("by default an inventory lives in memory only: a player who leaves and comes back finds it empty", function()
+        local world, server, client, ply, Inv = setup()
+        T.eq(Inv.Config.keep_inventory, "never")
+        Inv.Add(ply, item(Inv, "crate", 1, 3))
+        world:Flush()
+        server.env.hook.Run("PlayerDisconnected", ply)
+        T.eq(server.files["ogp_inventory/players/" .. ply.steamid64 .. ".json"], nil, "no file")
+        T.eq(#Inv.Items(ply), 0, "gone")
+    end)
+
+    T.test("kept for the session: the same inventory when the player comes back, until the server stops", function()
+        local world, server, client, ply, Inv = setup()
+        Inv.Config.keep_inventory = "session"
+        Inv.Add(ply, item(Inv, "crate", 1, 3))
+        server.env.hook.Run("PlayerDisconnected", ply)
+        T.eq(server.files["ogp_inventory/players/" .. ply.steamid64 .. ".json"], nil, "no file")
+        T.eq(#Inv.Items(ply), 1, "found again")
+        T.eq(Inv.Items(ply)[1].count, 3)
+    end)
+
+    T.test("an inventory per job: changing job puts it away and takes out the other; or it is emptied, if the server says so", function()
+        local world, server, client, ply, Inv = setup()
+        Inv.Config.keep_inventory = "session"
+        Inv.Config.inventory_per_job = true
+        ply.team = 1
+        function ply:Team() return self.team end
+        Inv.Add(ply, item(Inv, "crate", 1, 3))
+        ply.team = 2
+        server.env.hook.Run("OnPlayerChangedTeam", ply, 1, 2)
+        T.eq(#Inv.Items(ply), 0, "the inventory of the new job")
+        Inv.Add(ply, item(Inv, "barrel", 1, 1))
+        ply.team = 1
+        server.env.hook.Run("OnPlayerChangedTeam", ply, 2, 1)
+        T.eq(#Inv.Items(ply), 1)
+        T.eq(Inv.Items(ply)[1].class, "crate", "the first job's again")
+
+        Inv.Config.inventory_per_job = false
+        Inv.Config.clear_on_job_change = true
+        server.env.hook.Run("OnPlayerChangedTeam", ply, 1, 2)
+        T.eq(#Inv.Items(ply), 0, "emptied")
     end)
 end
