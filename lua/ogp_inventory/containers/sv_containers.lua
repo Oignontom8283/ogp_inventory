@@ -9,6 +9,7 @@
 --       categories = { "props", "consumables" },                         -- only these can be put in (nothing: everything)
 --       CanOpen = function(ply, ent) return ent:GetOwner() == ply, "that is not yours" end,   -- optional
 --   })
+--       description = "Wooden crate.",                                -- optional: a text, or a function(ent), shown on its card
 --   OGP.Inventory.Containers.Make(ent, { cells = 10, name = "Safe", key = "bank_safe_1" })   -- or make one entity a chest by hand
 --   OGP.Inventory.Containers.Open(ply, ent)  .Close(ply)  .Get(ent)  .Items(ent)  .Find(ent)  .SetLocked(ent, true, owner)
 --
@@ -64,9 +65,10 @@ end
 function Containers.Make(ent, opts)
     if not IsValid(ent) then error("OGP.Inventory.Containers.Make: not an entity", 2) end
     opts = opts or {}
-    ent.OGPContainer = { match = function() return true end, cells = opts.cells, name = opts.name, categories = opts.categories, CanOpen = opts.CanOpen }
+    ent.OGPContainer = { match = function() return true end, cells = opts.cells, name = opts.name, description = opts.description, categories = opts.categories, CanOpen = opts.CanOpen }
     if opts.key then ent.OGPContainerKey = tostring(opts.key) end
     stores[ent] = nil
+    Containers.Get(ent) -- its card shows at once
     return ent
 end
 
@@ -133,8 +135,26 @@ local function cleanItems(list)
     return items
 end
 
+-- What anyone looking at a chest sees on its card (containers/cl_card.lua), set on the entity: its name, what it is, whose it is, how full,
+-- whether it is locked, from how far it can be opened.
+local function publish(ent)
+    local store = stores[ent]
+    if not store or not IsValid(ent) or not ent.SetNW2Bool then return end
+    ent:SetNW2Bool("OGPInv.Chest", true)
+    ent:SetNW2String("OGPInv.Name", store.name)
+    ent:SetNW2String("OGPInv.Desc", tostring(valueOf(store.def.description, ent, "") or ""))
+    local owner = ent.CPPIGetOwner and ent:CPPIGetOwner()
+    ent:SetNW2String("OGPInv.Owner", (IsValid(owner) and owner.Nick) and tostring(owner:Nick()) or "")
+    ent:SetNW2Int("OGPInv.Used", #store.inv.items)
+    ent:SetNW2Int("OGPInv.Cells", math.floor(store.holder.cells()))
+    ent:SetNW2Bool("OGPInv.Locked", ent.OGPContainerLocked ~= nil)
+    ent:SetNW2Int("OGPInv.Reach", math.floor(Config.container_distance))
+end
+Containers.Publish = publish
+
 local function changed(ent)
     local store = stores[ent]
+    publish(ent)
     if store and store.key then scheduleSave() end
     hook.Run("OGPInventory.ContainerChanged", ent)
     Containers.Broadcast(ent)
@@ -170,6 +190,7 @@ function Containers.Get(ent)
         changed = function() changed(ent) end,
     }
     stores[ent] = store
+    publish(ent)
     return store
 end
 
@@ -182,6 +203,7 @@ end
 
 function Containers.SetLocked(ent, locked, owner)
     ent.OGPContainerLocked = locked and { owner = owner } or nil
+    publish(ent)
 end
 
 -- Why a player cannot open a chest, or nil if they can.
@@ -322,6 +344,14 @@ end
 -- The use key opens a chest -------------------------------------------------------------------------------------------------------------
 
 local lastUse = setmetatable({}, { __mode = "k" })
+
+-- A chest that appears (spawned, made by the map, by an addon) has its card at once; its owner is known a moment after it is spawned.
+hook.Add("OnEntityCreated", "OGPInventory.Containers", function(ent)
+    timer.Simple(0, function()
+        if IsValid(ent) and Containers.Find(ent) then Containers.Get(ent) end
+    end)
+    timer.Simple(1, function() if IsValid(ent) then publish(ent) end end)
+end)
 
 hook.Add("PlayerUse", "OGPInventory.Containers", function(ply, ent)
     if not Containers.Find(ent) then return end

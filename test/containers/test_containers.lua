@@ -245,4 +245,40 @@ return function(T, Mock, root, coreRoot)
         T.eq(Inv.At(ply, 1).count, 4)
         T.eq(#Inv.Containers.Items(chest), 1)
     end)
+
+    T.test("looking at a chest close enough shows its card: name, owner, how full, what it is, locked or not; not too far, not with the window open", function()
+        local world, server, client, ply, Inv = setup({ ui = true })
+        local chest = prop(server.env, { pos = server.env.Vector(60, 0, 0) })
+        local owner = ply
+        chest.CPPIGetOwner = function() return owner end
+        Inv.Containers.Make(chest, { cells = 12, name = "Basic Container", description = "A wooden crate to keep things in." })
+        Inv.AddTo(Inv.Containers.Get(chest).holder, Inv.NewItem(Inv.GetHandler("ogp_inventory.prop"), "brick", {}, { model = "models/brick.mdl", count = 3, weight = 1 }), 1)
+        ply.traceHit = { entity = chest }
+        local function shown()
+            client:ClearDrawn()
+            client.env.hook.Run("HUDPaint")
+            return table.concat(client:DrawnText(), "|")
+        end
+        local texts = shown()
+        T.contains(texts, "Basic Container")
+        T.contains(texts, "Owner: " .. ply:Nick())
+        T.contains(texts, "1/12")
+        T.contains(texts, "A wooden crate")
+        T.contains(texts, "UNLOCKED")
+        Inv.Containers.SetLocked(chest, true, ply)
+        T.contains(shown(), "LOCKED")
+        T.falsy(shown():find("UNLOCKED", 1, true))
+
+        chest:SetPos(server.env.Vector(400, 0, 0))
+        T.eq(shown(), "", "too far to open it: no card")
+        chest:SetPos(server.env.Vector(60, 0, 0))
+        ply.traceHit = nil
+        T.eq(shown(), "", "not looked at")
+        ply.traceHit = { entity = chest }
+        Inv.Containers.SetLocked(chest, false)
+        Inv.Containers.Open(ply, chest)
+        world:Flush()
+        T.truthy(client.env.OGP.Inventory.Window():IsVisible())
+        T.eq(shown(), "", "the window is open")
+    end)
 end

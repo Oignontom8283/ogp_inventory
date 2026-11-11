@@ -17,6 +17,7 @@ return function(Mock, root, coreRoot)
         local client = world:NewClient(opts.name or "alice")
         Fakes.player(client.localPlayer, server.env, world)
         Fakes.compress(client.env)
+        client.env.util.TraceLine = server.env.util.TraceLine -- the same world on both sides: the client traces as the server does
         if not opts.deferClient then client:Boot() end
         world:Flush()
         return world, server, client, client.localPlayer, server.env.OGP.Inventory

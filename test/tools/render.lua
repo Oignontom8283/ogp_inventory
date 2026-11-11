@@ -150,6 +150,20 @@ return function(T, Mock, root, coreRoot)
         end)
     end)
 
+    T.test("render: the card of a chest in the world", function()
+        local world, server, client, ply, Inv = setup({ ui = true })
+        local chest = prop(server.env, { pos = server.env.Vector(60, 0, 0) })
+        chest.CPPIGetOwner = function() return ply end
+        Inv.Containers.Make(chest, { cells = 12, name = "Basic Container", description = "A sturdy wooden crate. Anyone can open it unless it is locked." })
+        for i = 1, 8 do
+            Inv.AddTo(Inv.Containers.Get(chest).holder, Inv.NewItem(Inv.GetHandler("ogp_inventory.prop"), "brick" .. i, {}, { model = "models/brick.mdl", count = 1, weight = 1 }), i)
+        end
+        ply.traceHit = { entity = chest }
+        client:ClearDrawn()
+        client.env.hook.Run("HUDPaint")
+        dump(client, "worldcard", 1920, 1080)
+    end)
+
     T.test("render: a tooltip", function()
         local world, _, client = scenario()
         local env = client.env
