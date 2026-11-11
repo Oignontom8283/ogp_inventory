@@ -20,6 +20,7 @@ local suites = {
     "inventory/test_ammo_weapons",
     "inventory/test_net",
     "containers/test_containers",
+    "containers/test_types",
     "display/test_fit",
     "display/test_display",
     "display/test_panel",

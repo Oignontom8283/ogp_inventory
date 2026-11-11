@@ -10,6 +10,13 @@
 --       CanOpen = function(ply, ent) return ent:GetOwner() == ply, "that is not yours" end,   -- optional
 --   })
 --       description = "Wooden crate.",                                -- optional: a text, or a function(ent), shown on its card
+--       sounds = { open = "doors/door_metal_thin_open1.wav", close = "..." },   -- optional: played when the first player opens it, the last closes it
+--       sequences = { open = "Open", close = "Close" },              -- optional: the animations of the model (when it has them)
+--       lid = { bone = "lid", angle = -90 },                         -- optional: a bone that swings open (smoothly) and shut
+--       noInput = true,                                              -- optional: things can be taken from it, not put in
+--       consumable = true,                                           -- optional: it goes when it is empty
+--       fill = function(ent, store) ... end, refill = true,          -- optional: what it holds when it appears (and again at each opening)
+--       onClose = function(ent, store) ... end, denySound = "...",   -- optional
 --   OGP.Inventory.Containers.Make(ent, { cells = 10, name = "Safe", key = "bank_safe_1" })   -- or make one entity a chest by hand
 --   OGP.Inventory.Containers.Open(ply, ent)  .Close(ply)  .Get(ent)  .Items(ent)  .Find(ent)  .SetLocked(ent, true, owner)
 --
@@ -149,12 +156,32 @@ local function publish(ent)
     ent:SetNW2Int("OGPInv.Cells", math.floor(store.holder.cells()))
     ent:SetNW2Bool("OGPInv.Locked", ent.OGPContainerLocked ~= nil)
     ent:SetNW2Int("OGPInv.Reach", math.floor(Config.container_distance))
+    ent:SetNW2Bool("OGPInv.NoInput", store.def.noInput == true)
+    ent:SetNW2Bool("OGPInv.Consumable", store.def.consumable == true)
+    ent:SetNW2Bool("OGPInv.Permanent", ent.OGPPermanent == true)
+    if ent.SetNW2Entity then
+        local user
+        for viewer in pairs(viewers[ent] or {}) do
+            if IsValid(viewer) then user = viewer break end
+        end
+        ent:SetNW2Entity("OGPInv.User", user or NULL)
+    end
 end
 Containers.Publish = publish
 
 local function changed(ent)
     local store = stores[ent]
     publish(ent)
+    if store and store.def.consumable then
+        if #store.inv.items > 0 then
+            store.hadItems = true
+        elseif store.hadItems and not store.going then
+            store.going = true
+            timer.Simple(0.6, function() -- a moment, so that the last thing taken is seen going
+                if IsValid(ent) then ent:Remove() end
+            end)
+        end
+    end
     if store and store.key then scheduleSave() end
     hook.Run("OGPInventory.ContainerChanged", ent)
     Containers.Broadcast(ent)
@@ -191,13 +218,97 @@ function Containers.Get(ent)
     }
     stores[ent] = store
     publish(ent)
+    if not stored then Containers.Fill(ent) end
     return store
+end
+
+-- Fills a chest with what its definition says (def.fill), after emptying it.
+function Containers.Fill(ent)
+    local store = stores[ent]
+    if not store or type(store.def.fill) ~= "function" then return end
+    store.inv.items = {}
+    store.hadItems = nil
+    local ok, err = pcall(store.def.fill, ent, store)
+    if not ok then ErrorNoHalt("[OGP Inventory] the contents of a chest failed: " .. tostring(err) .. "\n") end
+    changed(ent)
+end
+
+-- Puts ammunition in a chest. Returns true, or false and why.
+function Containers.AddAmmo(ent, name, count, slot)
+    local store = Containers.Get(ent)
+    if not store then return false, "that is not a chest" end
+    return Inventory.AddTo(store.holder, Inventory.Ammo.NewItem(name, count), slot)
+end
+
+-- Puts a weapon (a new one of that class) in a chest. Returns true, or false and why.
+function Containers.AddWeapon(ent, class, slot)
+    local store = Containers.Get(ent)
+    if not store then return false, "that is not a chest" end
+    local handler = Inventory.GetHandler("ogp_inventory.weapon")
+    local weapon = ents.Create(class)
+    if not IsValid(weapon) then return false, "there is no such weapon" end
+    weapon:Spawn()
+    local ok, data, info = pcall(handler.Store, weapon)
+    weapon:Remove()
+    if not ok then return false, "the weapon could not be stored" end
+    return Inventory.AddTo(store.holder, Inventory.NewItem(handler, class, data, info), slot)
 end
 
 function Containers.Items(ent)
     local store = Containers.Get(ent)
     return store and store.inv.items or nil
 end
+
+-- Sounds and movement ---------------------------------------------------------------------------------------------------------------------------
+
+local lids = setmetatable({}, { __mode = "k" }) -- entity -> { bone, angle, target }: lids still swinging
+
+-- What a chest does when it is opened (the first player) or closed (the last one leaves): its sound, its animation, its lid.
+local function play(ent, which)
+    local def = Containers.Find(ent)
+    if not def or not IsValid(ent) then return end
+    local sound = def.sounds and def.sounds[which]
+    if type(sound) == "string" and sound ~= "" and ent.EmitSound then
+        local other = def.sounds[which == "open" and "close" or "open"]
+        if type(other) == "string" and other ~= "" and ent.StopSound then ent:StopSound(other) end
+        ent:EmitSound(sound)
+    end
+    local sequence = def.sequences and def.sequences[which]
+    if type(sequence) == "string" and ent.LookupSequence then
+        local index = ent:LookupSequence(sequence)
+        if index and index >= 0 then
+            ent:ResetSequence(index)
+            ent:SetCycle(0)
+            ent:SetPlaybackRate(1)
+        end
+    end
+    if def.lid and ent.LookupBone then
+        local bone = ent:LookupBone(def.lid.bone or "lid")
+        if bone and bone >= 0 then
+            local state = lids[ent] or { bone = bone, angle = ent.OGPLidAngle or 0 }
+            state.target = which == "open" and (def.lid.angle or -90) or 0
+            lids[ent] = state
+        end
+    end
+end
+
+hook.Add("Think", "OGPInventory.ContainerLids", function()
+    if next(lids) == nil then return end
+    local dt = FrameTime and FrameTime() or 0.015
+    for ent, state in pairs(lids) do
+        if not IsValid(ent) then
+            lids[ent] = nil
+        else
+            state.angle = state.angle + (state.target - state.angle) * math.min(1, dt * 8)
+            if math.abs(state.target - state.angle) < 0.5 then state.angle = state.target end
+            ent:ManipulateBoneAngles(state.bone, Angle(0, 0, state.angle))
+            if state.angle == state.target then
+                ent.OGPLidAngle = state.angle
+                lids[ent] = nil
+            end
+        end
+    end
+end)
 
 -- Opening and closing -----------------------------------------------------------------------------------------------------------------------
 
@@ -236,7 +347,7 @@ function Containers.Snapshot(ply, ent)
     if IsValid(owner) and owner.Nick then subtitle = "Owner: " .. owner:Nick() .. (subtitle ~= "" and (" · " .. subtitle) or "") end
     return {
         id = ent:EntIndex(), name = store.name, cells = store.holder.cells(), items = items, ack = Inventory.Ack(ply),
-        subtitle = tostring(subtitle), model = ent:GetModel(), locked = ent.OGPContainerLocked ~= nil,
+        subtitle = tostring(subtitle), model = ent:GetModel(), locked = ent.OGPContainerLocked ~= nil, noInput = store.def.noInput == true,
     }
 end
 
@@ -273,6 +384,15 @@ function Containers.Close(ply)
     opened[ply] = nil
     if viewers[ent] then viewers[ent][ply] = nil end
     sendTo(ply, { closed = true })
+    if IsValid(ent) and (viewers[ent] == nil or next(viewers[ent]) == nil) then
+        play(ent, "close")
+        local store = stores[ent]
+        if store and type(store.def.onClose) == "function" then
+            local ok, err = pcall(store.def.onClose, ent, store)
+            if not ok then ErrorNoHalt("[OGP Inventory] onClose of a chest failed: " .. tostring(err) .. "\n") end
+        end
+        publish(ent)
+    end
     hook.Run("OGPInventory.ContainerClosed", ply, ent)
     return true
 end
@@ -289,7 +409,11 @@ function Containers.Open(ply, ent)
     if not store then return false, "that is not a chest" end
     opened[ply] = ent
     viewers[ent] = viewers[ent] or {}
+    local first = next(viewers[ent]) == nil
+    if first and store.def.refill then Containers.Fill(ent) end
     viewers[ent][ply] = true
+    if first then play(ent, "open") end
+    publish(ent)
     sendTo(ply, Containers.Snapshot(ply, ent))
     hook.Run("OGPInventory.ContainerOpened", ply, ent)
     return true
@@ -329,6 +453,7 @@ function Containers.Move(ply, fromChest, from, toChest, to, count)
         return ok, reason
     end
 
+    if toChest and store.def.noInput then return false, "nothing can be put in there" end
     local source, target = holderOf(fromChest), holderOf(toChest)
     local item = Inventory.Grid.At(source.inv.items, from)
     if not item then return false, "there is nothing in that cell" end
@@ -358,8 +483,16 @@ hook.Add("PlayerUse", "OGPInventory.Containers", function(ply, ent)
     local now = SysTime()
     if lastUse[ply] and now - lastUse[ply] < 0.5 then return false end -- the game runs this again and again while the key is held
     lastUse[ply] = now
+    if opened[ply] == ent then
+        Containers.Close(ply) -- the key that opened it closes it
+        return false
+    end
     local ok, why = Containers.Open(ply, ent)
-    if not ok then Inventory.Reply(ply, false, why) end
+    if not ok then
+        Inventory.Reply(ply, false, why)
+        local def = Containers.Find(ent)
+        if def and type(def.denySound) == "string" then ent:EmitSound(def.denySound) end
+    end
     return false -- a chest is opened, not carried
 end)
 
@@ -414,4 +547,5 @@ Containers.Register("ogp_inventory.chest", {
     match = function(ent) return ent:GetClass() == "ogp_chest" end,
     cells = function() return Config.container_cells end,
     name = "Chest",
+    sounds = { open = "doors/door_metal_thin_open1.wav", close = "doors/door_metal_thin_close2.wav" },
 })
