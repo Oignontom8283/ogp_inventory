@@ -69,6 +69,20 @@ local function hasModel(model)
     return type(model) == "string" and model ~= "" and string.lower(model) ~= "models/error.mdl"
 end
 
+-- How many there are in what an entry shows (a cell, a weapon, a kind of ammunition).
+local function totalOf(entry)
+    if entry.kind == "cell" or entry.kind == "ccell" then return entry.item.count end
+    if entry.kind == "ammo" then return entry.ammo.count end
+    return 1
+end
+
+-- The entry carried by the mouse when all of it is (its place shows nothing meanwhile); nil when there is none, or only a part of it.
+local function carriedWhole(drag)
+    if not (drag and drag.started) then return nil end
+    if (drag.count or 0) < totalOf(drag.entry) then return nil end
+    return drag.entry
+end
+
 -- The slot of a weapon as a group: a whole number from 0, or -1 (shown as "?", last) for anything else (nothing, negative, not a number, absurd).
 local function groupOf(slot)
     local n = tonumber(slot)
@@ -451,7 +465,8 @@ function Inventory.DefinePanel(ui)
         -- model (lower case path, no frame): the way the storage windows of the Workshop draw theirs.
         _PlaceIcons = function(self)
             local used = {}
-            local dragging = self._drag and self._drag.started and entryKey(self._drag.entry)
+            local whole = carriedWhole(self._drag)
+            local dragging = whole and entryKey(whole)
             local function place(key, model, box, visible)
                 used[key] = true
                 local icon = self._iconPool[key]
@@ -579,7 +594,7 @@ function Inventory.DefinePanel(ui)
 
         _PaintGrid = function(self, which)
             local r, state, P = self._rects, Client.GetState(), Skin.Palette
-            local drag = self._drag and self._drag.started and self._drag.entry
+            local drag = carriedWhole(self._drag)
             local cells = which == "inv" and state.cells or r.ctr.cells
             local rectOf = which == "inv" and self._CellRect or self._CtrRect
             local items = which == "inv" and self._bySlot or self._ctrBySlot
@@ -663,7 +678,7 @@ function Inventory.DefinePanel(ui)
             local r, state, P = self._rects, Client.GetState(), Skin.Palette
             if not r.grid then return end
             local px = r.px
-            local drag = self._drag and self._drag.started and self._drag.entry
+            local drag = carriedWhole(self._drag)
 
             -- the blocks of information: the name, the line under it, the chips (a coin, then the words)
             for _, info in ipairs(r.infos) do
@@ -724,22 +739,13 @@ function Inventory.DefinePanel(ui)
             numbers("inv")
             if r.ctr then numbers("ctr") end
 
+            local carried = self._drag and self._drag.started and self._drag
             for _, e in ipairs(self._entries) do
                 if e.kind == "cell" or e.kind == "ccell" then
-                    if drag ~= e then
-                        if not hasModel(e.model) then self:_PaintInitial(e) end
-                        local cy = e.rect.y + math.floor(r.topBand / 2)
-                        local slotText = Skin.Fit("#" .. e.slot, numberFont, math.floor(e.rect.w * 0.45))
-                        local slotW = Skin.Measure(numberFont, slotText)
-                        Skin.Text(slotText, numberFont, e.rect.x + px(6), cy, P.muted, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER, true)
-                        if e.item.count > 1 then
-                            local count = Skin.Fit("x" .. Fit.Abbreviate(e.item.count), countCellFont, e.rect.w - slotW - px(14))
-                            Skin.Text(count, countCellFont, e.rect.x + e.rect.w - px(6), cy, P.text, TEXT_ALIGN_RIGHT, TEXT_ALIGN_CENTER, true)
-                        end
-                        if r.nameBand > 0 then
-                            local by = e.rect.y + e.rect.h - r.frame - r.nameBand
-                            Skin.Text(Skin.Fit(e.name, nameFont, e.rect.w - px(12)), nameFont, e.rect.x + e.rect.w / 2, by + r.nameBand / 2, P.text, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER, true)
-                        end
+                    if not (drag and entryKey(drag) == entryKey(e)) then
+                        local count = e.item.count
+                        if carried and entryKey(carried.entry) == entryKey(e) then count = count - carried.count end -- a part is carried: the rest stays
+                        self:_PaintCellTexts(e.rect, e, count)
                     end
                 elseif e.kind == "tile" or e.kind == "ammo" then
                     if not hasModel(e.model) then self:_PaintInitial(e) end
@@ -807,22 +813,39 @@ function Inventory.DefinePanel(ui)
                 local rect = self._dropCell.side == "inv" and self:_CellRect(self._dropCell.slot) or self:_CtrRect(self._dropCell.slot)
                 if rect then outline(rect, accent, 2) end
             end
+        end,
 
-            -- the count of what is carried by the mouse
-            local carriedDrag = self._drag
-            if carriedDrag and carriedDrag.started and carriedDrag.count and carriedDrag.count > 1 then
-                local x, y = self:GetCursor()
-                Skin.Text(Fit.Abbreviate(carriedDrag.count), Skin.Font(px(12), 700), x + 16, y + 16, P.text, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP, true)
+        -- The texts of a cell at `rect`: its number at the top left (not on the ghost), how many at the top right, the name on its band, and a
+        -- first letter when there is no model.
+        _PaintCellTexts = function(self, rect, e, count, ghost)
+            local r, P, px = self._rects, Skin.Palette, self._rects.px
+            local numberFont, countCellFont, nameFont = r.numberFont, r.countFont, r.nameFont
+            if not hasModel(e.model) then self:_PaintInitial(e, self:_CellIconBox(rect)) end
+            local cy = rect.y + math.floor(r.topBand / 2)
+            local slotW = 0
+            if not ghost and e.slot then
+                local slotText = Skin.Fit("#" .. e.slot, numberFont, math.floor(rect.w * 0.45))
+                slotW = Skin.Measure(numberFont, slotText)
+                Skin.Text(slotText, numberFont, rect.x + px(6), cy, P.muted, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER, true)
+            end
+            if count > 1 then
+                local text = Skin.Fit("x" .. Fit.Abbreviate(count), countCellFont, rect.w - slotW - px(14))
+                Skin.Text(text, countCellFont, rect.x + rect.w - px(6), cy, P.text, TEXT_ALIGN_RIGHT, TEXT_ALIGN_CENTER, true)
+            end
+            if r.nameBand > 0 then
+                local by = rect.y + rect.h - r.frame - r.nameBand
+                Skin.Text(Skin.Fit(e.name or "", nameFont, rect.w - px(12)), nameFont, rect.x + rect.w / 2, by + r.nameBand / 2, P.text, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER, true)
             end
         end,
 
         -- A first letter where there is no model to show (an item or a weapon whose model is missing).
-        _PaintInitial = function(self, entry)
-            local letter = string.upper(Fit.Head(Fit.Clean(entry.name ~= "" and entry.name or "?"), 1))
+        _PaintInitial = function(self, entry, box)
+            local name = entry.name or ""
+            local letter = string.upper(Fit.Head(Fit.Clean(name ~= "" and name or "?"), 1))
             if letter == "" then letter = "?" end
-            local box = entry.iconBox
-            local font = sizedFont(Fit.FontSize(math.min(box.w, box.h), 0.5, 10, 32 * 3))
-            putFont(letter, font, box.x + box.w / 2, box.y + box.h / 2, "surfaceTextMuted", TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+            box = box or entry.iconBox
+            local font = Skin.Font(math.max(10, math.min(96, math.floor(math.min(box.w, box.h) * 0.5))), 700)
+            Skin.Text(letter, font, box.x + box.w / 2, box.y + box.h / 2, Skin.Palette.muted, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER, true)
         end,
         -- The tooltip --------------------------------------------------------------------------------------------------------------------------
 
@@ -942,7 +965,7 @@ function Inventory.DefinePanel(ui)
                     self:Rebuild()
                 end
                 if drag.started then
-                    if self._ghost then self._ghost:SetPos(x - self._ghost:GetWide() / 2, y - self._ghost:GetTall() / 2) end
+                    self:_MoveGhost(x, y)
                     self:_Dragging(x, y)
                 end
                 return
@@ -958,17 +981,51 @@ function Inventory.DefinePanel(ui)
             end
         end,
 
+        -- What follows the mouse while something is carried: the cell itself (its frame, its model or its letter, how many are carried, its
+        -- name), as big as a cell, over everything (a panel of the screen of its own, so that no text of the grids is drawn over it).
         _BeginGhost = function(self)
-            local drag = self._drag
-            local size = math.max(24, math.min(drag.entry.rect.w, drag.entry.rect.h))
-            if not self._ghost then
-                self._ghost = vgui.Create("SpawnIcon", self)
-                self._ghost:SetMouseInputEnabled(false)
+            local drag, r = self._drag, self._rects
+            local e = drag.entry
+            local size = r.cell or math.max(24, math.min(e.rect.w, e.rect.h))
+            local ghost = self._ghost
+            if not IsValid(ghost) then
+                ghost = vgui.Create("Panel")
+                ghost:SetMouseInputEnabled(false)
+                ghost:SetKeyboardInputEnabled(false)
+                if ghost.SetDrawOnTop then ghost:SetDrawOnTop(true) end
+                local owner = self
+                ghost.Paint = function(g, w, h)
+                    if IsValid(owner) and g.entry then owner:_PaintCell({ x = 0, y = 0, w = w, h = h }, g.item, false) end
+                end
+                ghost.PaintOver = function(g, w, h)
+                    if IsValid(owner) and g.entry then owner:_PaintCellTexts({ x = 0, y = 0, w = w, h = h }, g.entry, g.count, true) end
+                end
+                ghost.icon = vgui.Create("ModelImage", ghost)
+                ghost.icon:SetMouseInputEnabled(false)
+                self._ghost = ghost
             end
-            self._ghost:SetSize(size, size)
-            if hasModel(drag.entry.model) then self._ghost:SetModel(drag.entry.model) end
-            self._ghost:SetVisible(hasModel(drag.entry.model))
-            self._ghost:MoveToFront()
+            ghost.entry, ghost.count = e, drag.count or totalOf(e)
+            ghost.item = e.item or { category = e.kind == "ammo" and "ammo" or "weapons" }
+            ghost:SetSize(size, size)
+            local box = self:_CellIconBox({ x = 0, y = 0, w = size, h = size })
+            ghost.icon:SetPos(box.x, box.y)
+            ghost.icon:SetSize(box.w, box.h)
+            if hasModel(e.model) and ghost.icon.OGPModel ~= e.model then
+                ghost.icon:SetModel(string.lower(e.model))
+                ghost.icon.OGPModel = e.model
+            end
+            ghost.icon:SetVisible(hasModel(e.model))
+            ghost:SetVisible(true)
+            ghost:MoveToFront()
+            local x, y = self:GetCursor()
+            self:_MoveGhost(x, y)
+        end,
+
+        _MoveGhost = function(self, x, y)
+            local ghost = self._ghost
+            if not IsValid(ghost) then return end
+            local sx, sy = self:LocalToScreen(x, y)
+            ghost:SetPos(math.floor(sx - ghost:GetWide() / 2), math.floor(sy - ghost:GetTall() / 2))
         end,
 
         -- Gives up what is being carried by the mouse (the window closed, the mouse let go somewhere else, the player died...).
@@ -1158,6 +1215,7 @@ function Inventory.DefinePanel(ui)
         OnRemove = function(self)
             self:CancelDrag()
             if IsValid(self._card) then self._card:Remove() end
+            if IsValid(self._ghost) then self._ghost:Remove() end
         end,
     })
 end

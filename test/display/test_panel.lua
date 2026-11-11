@@ -759,9 +759,12 @@ return function(T, Mock, root, coreRoot)
         hover(client, panel, fx, fy)
         panel:OnMousePressed(env.MOUSE_LEFT)
         hover(client, panel, fx + 100, fy + 60)
-        T.truthy(panel._ghost and panel._ghost:IsVisible(), "an icon follows the mouse")
-        T.eq(panel._ghost:GetModelName(), "models/crate.mdl")
+        T.truthy(panel._ghost and panel._ghost:IsVisible(), "the cell follows the mouse")
+        T.eq(panel._ghost.icon:GetModelName(), "models/crate.mdl")
         T.eq(panel._ghost:GetWide(), panel._rects.cell, "as big as the cell")
+        local gx, gy = panel._ghost:GetPos()
+        local sx, sy = panel:LocalToScreen(fx + 100, fy + 60)
+        T.truthy(math.abs(gx + panel._ghost:GetWide() / 2 - sx) <= 1 and math.abs(gy + panel._ghost:GetTall() / 2 - sy) <= 1, "centered on the mouse")
         local hidden = 0
         for _, icon in pairs(panel._iconPool) do
             if icon.OGPModel == "models/crate.mdl" and not icon:IsVisible() then hidden = hidden + 1 end
@@ -769,6 +772,57 @@ return function(T, Mock, root, coreRoot)
         T.eq(hidden, 1, "the icon of the cell is not drawn twice")
         panel:OnMouseReleased(env.MOUSE_LEFT)
         T.falsy(panel._ghost:IsVisible(), "and it goes when the mouse is let go")
+    end)
+
+    T.test("what the mouse carries is drawn as its cell: how many, the name, and a letter when there is no model (the keys of DarkRP)", function()
+        local world, _, client, ply, Inv, panel = opened()
+        local env = client.env
+        Inv.Add(ply, Inv.NewItem(Inv.GetHandler("ogp_inventory.prop"), "keys", {}, { count = 1, weight = 0 }))
+        world:Flush()
+        panel:Rebuild()
+        local function ghostTexts()
+            client:ClearDrawn()
+            local w, h = panel._ghost:GetSize()
+            panel._ghost:Paint(w, h)
+            panel._ghost:PaintOver(w, h)
+            return table.concat(client:DrawnText(), "|")
+        end
+        local function cellTexts()
+            client:ClearDrawn()
+            panel:PaintOver(panel:GetSize())
+            return table.concat(client:DrawnText(), "|")
+        end
+
+        -- half of the crates (5): 3 go with the mouse, 2 stay in the cell, whose model stays
+        local fx, fy = center(panel:_CellRect(1))
+        hover(client, panel, fx, fy)
+        panel:OnMousePressed(env.MOUSE_RIGHT)
+        hover(client, panel, fx + 100, fy + 60)
+        local carried = ghostTexts()
+        T.contains(carried, "x3")
+        T.contains(carried, "crate")
+        local left = cellTexts()
+        T.contains(left, "x2", "the rest stays in the cell")
+        local shown = 0
+        for _, icon in pairs(panel._iconPool) do
+            if icon.OGPModel == "models/crate.mdl" and icon:IsVisible() then shown = shown + 1 end
+        end
+        T.eq(shown, 1, "the cell keeps its model while a part is carried")
+        panel:OnMouseReleased(env.MOUSE_RIGHT)
+
+        -- the keys: no model, a letter and the name
+        local slot
+        for _, item in ipairs(env.OGP.Inventory.Client.GetState().items) do if item.name == "keys" then slot = item.slot end end
+        fx, fy = center(panel:_CellRect(slot))
+        hover(client, panel, fx, fy)
+        panel:OnMousePressed(env.MOUSE_LEFT)
+        hover(client, panel, fx + 80, fy + 40)
+        T.truthy(panel._ghost:IsVisible(), "something is shown even without a model")
+        T.falsy(panel._ghost.icon:IsVisible())
+        local keys = ghostTexts()
+        T.contains(keys, "K")
+        T.contains(keys, "keys")
+        panel:OnMouseReleased(env.MOUSE_LEFT)
     end)
 
     T.test("the window can be resized while something is carried by the mouse, and the drop still lands where it is let go", function()
