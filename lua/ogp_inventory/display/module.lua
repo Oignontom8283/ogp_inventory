@@ -3,6 +3,7 @@ return {
     "cl_display.lua",
     "cl_fit.lua",
     "cl_info.lua",
+    "cl_skin.lua",
     "cl_bust.lua",
     "cl_tabs.lua",
     "cl_panel.lua",

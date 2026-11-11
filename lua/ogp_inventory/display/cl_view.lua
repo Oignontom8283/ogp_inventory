@@ -12,7 +12,7 @@ local function build()
     if not ui or not ui.Windows then return end -- without OGP UI there is no default display
     Inventory.DefinePanel(ui)
     local Theme, Draw = ui.Theme, ui.Draw
-    local PAL = Inventory.Palette
+    local Skin = Inventory.Skin
 
     local function px(n) return math.max(1, math.floor(n * Inventory.Fit.ScreenScale() + 0.5)) end
 
@@ -60,35 +60,39 @@ local function build()
     local tabRects = {}
 
     local function paintTitle(win, w, h)
+        local P = Skin.Palette
         local list, active = Tabs.List(), Tabs.Active()
         tabRects = {}
-        -- the bar is dark, whatever the theme; the open tab has the tone of the window under it
-        draw.RoundedBoxEx(4, 1, 1, w - 2, h, PAL.head, true, true, false, false)
+        -- the bar is dark; the open tab has the tone of the window under it, and its feet curve out into it
+        draw.RoundedBoxEx(px(9), 2, 2, w - 4, h - 1, P.head, true, true, false, false)
         surface.SetDrawColor(0, 0, 0, 140)
-        surface.DrawRect(1, h, w - 2, 1)
-        local x, top = px(18), px(3)
+        surface.DrawRect(2, h, w - 4, 1)
+        local font = Skin.Font(px(13), 600)
+        local x, top = px(18), px(4)
         local bottom = h + 1
         local radius, foot = px(10), px(9)
         for _, tab in ipairs(list) do
-            local tw = (Draw.TextSize(tab.name, "fontBody")) + px(34)
+            local tw = Skin.Measure(font, tab.name) + px(34)
             local rect = { id = tab.id, x = x, y = top, w = tw, h = bottom - top }
             tabRects[#tabRects + 1] = rect
             if tab.id == active then
-                local c = PAL.win
-                draw.RoundedBoxEx(radius, rect.x, rect.y, rect.w, rect.h, c, true, true, false, false)
+                local c = P.win
+                draw.RoundedBoxEx(radius, rect.x, rect.y, rect.w, rect.h + 1, c, true, true, false, false)
+                surface.SetDrawColor(255, 255, 255, 26)
+                surface.DrawRect(rect.x + radius, rect.y + 1, math.max(1, rect.w - 2 * radius), 1)
                 if surface.DrawPoly then
                     draw.NoTexture()
                     surface.SetDrawColor(c.r, c.g, c.b, c.a)
                     -- a foot: the area between the baseline, the side of the tab and a curve that bows toward the corner
                     for _, side in ipairs({ -1, 1 }) do
                         local cx = side < 0 and rect.x or rect.x + rect.w
-                        local ax, ay, bx, by = cx + side * foot, bottom, cx, bottom - foot
+                        local ax, ay, bx, by = cx + side * foot, bottom + 1, cx, bottom + 1 - foot
                         local previous = { x = ax, y = ay }
                         for i = 1, 6 do
                             local t = i / 6
                             local qx = (1 - t) ^ 2 * ax + 2 * t * (1 - t) * cx + t ^ 2 * bx
-                            local qy = (1 - t) ^ 2 * ay + 2 * t * (1 - t) * bottom + t ^ 2 * by
-                            local pts = { { x = cx, y = bottom }, previous, { x = qx, y = qy } }
+                            local qy = (1 - t) ^ 2 * ay + 2 * t * (1 - t) * (bottom + 1) + t ^ 2 * by
+                            local pts = { { x = cx, y = bottom + 1 }, previous, { x = qx, y = qy } }
                             if side > 0 then pts = { pts[1], pts[3], pts[2] } end -- the points go round the same way on both sides
                             surface.DrawPoly(pts)
                             previous = { x = qx, y = qy }
@@ -96,16 +100,34 @@ local function build()
                     end
                 end
             end
-            draw.SimpleText(tab.name, Theme.Font("fontBody"), rect.x + rect.w / 2, (top + h) / 2 + 1, tab.id == active and PAL.text or PAL.textMuted, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+            Skin.Text(tab.name, font, rect.x + rect.w / 2, (top + h) / 2 + 1, tab.id == active and P.text or P.muted, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER, true)
             x = x + tw + px(6)
         end
-        -- the dots stay in the middle of the window, whatever the tabs are, unless they would be over a tab or the close button
+        -- three dots in the middle of the window, where it is taken to move it (unless a tab or the close button is there)
         local closeW = Theme.Number("closeWidth")
         if closeW <= 0 then closeW = h end
-        local mid = w / 2
+        local mid = math.floor(w / 2)
         if x + px(12) < mid - px(12) and mid + px(12) < w - closeW - px(10) then
-            for i = -1, 1 do draw.RoundedBox(1, mid + i * px(8) - 1, h / 2 - 1, 3, 3, Color(255, 255, 255, 40)) end
+            for i = -1, 1 do draw.RoundedBox(1, mid + i * px(8) - 1, math.floor(h / 2) - 1, px(3), px(3), Color(255, 255, 255, 36)) end
         end
+    end
+
+    -- The frame of the window: the mock-up's grey with a 2 px black edge, whatever the theme.
+    local function paintFrame(win, w, h)
+        draw.RoundedBox(px(10), 0, 2, w, h, Color(0, 0, 0, 90))
+        Skin.Plate(0, 0, w, h, px(10), Skin.Palette.win, Skin.Palette.edge, 2)
+    end
+
+    -- The close button: a small dark square with a cross (red when the mouse is on it).
+    local function paintClose(win, x, y, w, h, hovered, down)
+        local P = Skin.Palette
+        local size = math.min(w, h, px(20))
+        local bx, by = x + math.floor((w - size) / 2), y + math.floor((h - size) / 2)
+        Skin.Plate(bx, by, size, size, px(4), hovered and P.danger or P.cellEmpty, P.edge, 1)
+        local c, m = P.text, math.floor(size * 0.3)
+        surface.SetDrawColor(c.r, c.g, c.b, 255)
+        surface.DrawLine(bx + m, by + m, bx + size - m, by + size - m)
+        surface.DrawLine(bx + size - m, by + m, bx + m, by + size - m)
     end
 
     local function tabAt(x, y)
@@ -118,7 +140,7 @@ local function build()
         title = "Inventory", width = px(960), height = px(600), minSize = { px(520), px(420) }, maxSize = { px(1500), px(960) },
         layout = "fill", layoutOptions = {}, padding = 0, persist = false,
         build = function() showActive() end,
-        PaintTitle = paintTitle,
+        PaintTitle = paintTitle, PaintFrame = paintFrame, PaintClose = paintClose,
         OnTitlePress = function(win, x, y, code)
             if code ~= MOUSE_LEFT then return false end
             local id = tabAt(x, y)

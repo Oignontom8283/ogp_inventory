@@ -28,9 +28,10 @@ local Inventory = OGP.Inventory
 local Client = Inventory.Client
 local Display = Inventory.Display
 local Fit = Inventory.Fit
+local Skin = Inventory.Skin
 
 -- Sizes at a screen of 1080 pixels high; they grow and shrink with the screen.
-local BASE = { margin = 8, gap = 8, cellGap = 5, cell = 76, cellMin = 44, cellWide = 64, drag = 5, lane = 8, side = 184, info = 50, foot = 30, row = 48 }
+local BASE = { margin = 8, top = 10, gap = 8, cellGap = 5, cell = 76, cellMin = 44, cellWide = 64, drag = 5, lane = 8, side = 184, info = 50, foot = 36, row = 48 }
 local DOUBLE_CLICK = 0.35
 local MAX_ICONS = 160 -- icons kept for reuse; more than that are given up when they are not shown
 
@@ -156,7 +157,10 @@ function Inventory.DefinePanel(ui)
     local COIN = Material and Material("icon16/coins.png") or nil
 
     -- colors that do not change: made once, not at every frame
-    local C_FRAME, C_SHADE = Color(0, 0, 0, 235), Color(0, 0, 0, 150)
+    local C_FRAME, C_SHADE = Color(0, 0, 0, 235), Color(0, 0, 0, 153)
+    local C_GLASS, C_GLASS_EDGE, C_GLASS_SHADE = Color(255, 255, 255, 19), Color(255, 255, 255, 41), Color(0, 0, 0, 51)
+    local C_HOLLOW, C_HOLLOW_EDGE = Color(0, 0, 0, 77), Color(255, 255, 255, 36)
+    local C_INFO_EDGE, C_THUMB, C_HAND = Color(0, 0, 0, 115), Color(255, 255, 255, 70), Color(127, 174, 82, 64)
 
     Components.Register("InventoryPanel", {
         base = "Base",
@@ -172,31 +176,29 @@ function Inventory.DefinePanel(ui)
 
         -- Where everything is ---------------------------------------------------------------------------------------------------------------
 
-        -- A block of information: the rectangle, its content (what Inventory.Header says), and where each part goes.
+        -- A block of information: the rectangle, its content (what Inventory.Header says), and where each part goes, as the mock-up has it.
         _InfoBlock = function(self, rect, kind, subject, px)
-            local fh = textHeight("fontSmall")
             local data = Inventory.Header.Build(kind, subject)
-            local pad = px(7)
             local block = { rect = rect, kind = kind, data = data }
-            block.icon = { x = rect.x + pad, y = rect.y + pad, w = rect.h - 2 * pad, h = rect.h - 2 * pad }
-            -- the chips, from the right
-            block.chipFont = sizedFont(Fit.FontSize(rect.h, 0.24, 9, 18))
-            local _, chipTextH = sizeIn(block.chipFont, "Ag")
-            local chipH = math.min(rect.h - 2 * px(6), chipTextH + px(10))
-            local cx = rect.x + rect.w - pad
+            local pad = px(7)
+            local size = math.max(1, rect.h - 2 * pad)
+            block.icon = { x = rect.x + pad, y = rect.y + pad, w = size, h = size }
+            block.chipFont = Skin.Font(px(11.5), 600)
+            block.titleFont = Skin.Font(px(15.5), 700)
+            block.subFont = Skin.Font(px(11.5), 500)
+            local chipH = math.min(px(24), math.max(1, rect.h - 2 * px(4)))
+            local cx = rect.x + rect.w - px(10)
+            block.textX = rect.x + px(54)
             block.chips = {}
             for _, chip in ipairs(data.chips) do
-                local tw = sizeIn(block.chipFont, chip.text)
-                local cw = tw + px(18) + (chip.icon and (chipH - px(4) + px(4)) or 0)
-                if cx - cw < block.icon.x + block.icon.w + px(70) then break end -- keep room for the name
+                local tw = Skin.Measure(block.chipFont, chip.text)
+                local cw = tw + px(20) + (chip.icon and px(16) or 0)
+                if cx - cw < block.textX + px(80) then break end -- keep room for the name
                 cx = cx - cw
-                block.chips[#block.chips + 1] = { x = cx, y = rect.y + math.floor((rect.h - chipH) / 2), w = cw, h = chipH, text = chip.text, icon = chip.icon, color = chip.color, textW = tw }
-                cx = cx - px(6)
+                block.chips[#block.chips + 1] = { x = cx, y = rect.y + math.floor((rect.h - chipH) / 2), w = cw, h = chipH, text = chip.text, icon = chip.icon, color = chip.color }
+                cx = cx - px(8)
             end
-            block.textX = block.icon.x + block.icon.w + px(10)
             block.textRoom = math.max(0, cx - block.textX - px(4))
-            block.titleFont = sizedFont(Fit.FontSize(rect.h, 0.31, 11, 40), "fontTitle")
-            block.subFont = sizedFont(Fit.FontSize(rect.h, 0.23, 9, 24))
             return block
         end,
 
@@ -206,19 +208,19 @@ function Inventory.DefinePanel(ui)
             local scale = screenScale()
             local function px(n) return math.max(1, math.floor(n * scale + 0.5)) end
             local M, GAP, CELLGAP, LANE = px(BASE.margin), px(BASE.gap), px(BASE.cellGap), px(BASE.lane)
-            local fh = textHeight("fontSmall")
+            local _, fh = Skin.Measure(Skin.Font(px(11), 500), "Ag")
             local r = { fh = fh, gap = CELLGAP, pad = M, blockGap = GAP, dragDistance = px(BASE.drag), radius = px(6), px = px }
 
             local container = state.container
-            local infoH = math.max(px(BASE.info), fh * 2 + px(14))
-            local footH = math.max(px(BASE.foot), fh + px(12))
-            local top, bottom = M, math.max(M, h - M - footH)
-            r.footer = { x = M, y = bottom, w = w - 2 * M, h = h - M - bottom }
+            local infoH = px(BASE.info)
+            local footH = px(BASE.foot)
+            local top, bottom = px(BASE.top), math.max(px(BASE.top), h - footH)
+            r.footer = { x = M, y = bottom, w = w - 2 * M, h = h - bottom }
 
             local side = math.min(px(BASE.side), math.floor(w * 0.22))
             local panelsY = top + infoH + GAP
             local panelsH = math.max(0, bottom - panelsY)
-            local head = math.max(px(30), fh + px(12))
+            local head = px(30)
             r.head = head
             local well = px(4)
 
@@ -321,13 +323,15 @@ function Inventory.DefinePanel(ui)
             if ctr then
                 r.ctr = { grid = ctr.rect, columns = ctr.columns, cell = ctr.cell, offset = 0, rows = ctr.rows, visibleRows = ctr.visibleRows, bar = ctr.bar, cells = ctr.cells }
             end
-            -- the text in a cell is small and follows the cell; the name has a band along the bottom when the cell is big enough
-            r.cellFont = sizedFont(Fit.FontSize(inv.cell, 0.15, 8, 40))
-            local _, th = sizeIn(r.cellFont, "Ag")
+            -- the bands of a cell and its texts follow the cell (the mock-up's proportions); the name has its band when the cell is big enough
+            local cell = inv.cell
+            r.numberFont, r.countFont, r.nameFont = Skin.Font(cell * 0.14, 500), Skin.Font(cell * 0.15, 700), Skin.Font(cell * 0.145, 600)
+            local _, th = Skin.Measure(r.nameFont, "Ag")
             r.cellText = th
-            r.nameBand = (inv.cell >= px(52) and th + 4 <= inv.cell * 0.32) and (th + 4) or 0
-            r.topBand = math.max(th + 4, math.floor(inv.cell * 0.27))
+            r.topBand = math.floor(cell * 0.27 + 0.5)
+            r.nameBand = (cell >= px(52)) and math.max(th + 2, math.floor(cell * 0.20 + 0.5)) or 0
             r.frame = math.max(1, px(2))
+            r.cellRadius = px(6)
             return r
         end,
 
@@ -374,9 +378,12 @@ function Inventory.DefinePanel(ui)
             return slot
         end,
 
-        -- The icon of a cell: the box the game's own storage windows give it, the cell less a margin of 10 / 79 of its side.
+        -- The icon of a cell: between the band of the number and the band of the name, centered.
         _CellIconBox = function(self, rect)
-            return square(rect.x, rect.y, rect.w, rect.h, math.max(2, math.floor(rect.w * 10 / 79 + 0.5)))
+            local r = self._rects
+            local size = math.max(1, rect.h - r.topBand - (r.nameBand > 0 and (r.nameBand + r.frame) or r.frame) - 2)
+            size = math.min(size, rect.w - 2 * r.frame)
+            return { x = rect.x + math.floor((rect.w - size) / 2), y = rect.y + r.topBand + 1, w = size, h = size }
         end,
 
         -- The things drawn and touched: the items of the grids, the weapons, the ammunition. Made again when the state, the size or a scroll
@@ -415,23 +422,26 @@ function Inventory.DefinePanel(ui)
 
             -- the hot bar and the ammunition: the rows that can be seen
             local function rowRect(inner, i) return { x = inner.x, y = inner.y + i * (r.row + r.rowGap), w = inner.w, h = r.row } end
-            local well = math.max(4, math.floor(r.row * 0.1))
+            local function wellOf(rect)
+                local size = math.max(1, math.min(rect.h, rect.w) - 2 * r.px(5))
+                return { x = rect.x + r.px(5), y = rect.y + r.px(5), w = size, h = size }
+            end
             local function iconOf(rect)
-                local size = math.max(1, math.min(rect.h, rect.w) - 2 * well)
-                return square(rect.x + well, rect.y + well, size, size, math.max(2, math.floor(rect.h * 0.08)))
+                local size = math.max(1, math.min(rect.h, rect.w) - 2 * r.px(7))
+                return { x = rect.x + r.px(7), y = rect.y + r.px(7), w = size, h = size }
             end
             for index, weapon in ipairs(r.weapons) do
                 local line = index - 1 - self._scroll.shelf
                 if line >= 0 and line < r.shelfLines then
                     local rect = rowRect(r.shelf, line)
-                    entries[#entries + 1] = { kind = "tile", weapon = weapon, model = weapon.model, name = weapon.name, rect = rect, iconBox = iconOf(rect) }
+                    entries[#entries + 1] = { kind = "tile", weapon = weapon, model = weapon.model, name = weapon.name, rect = rect, iconBox = iconOf(rect), well = wellOf(rect) }
                 end
             end
             for i = 1, r.ammoRows do
                 local ammo = state.ammo[i + self._scroll.ammo]
                 if not ammo then break end
                 local rect = rowRect(r.ammo, i - 1)
-                entries[#entries + 1] = { kind = "ammo", ammo = ammo, model = ammo.model, name = ammo.name, rect = rect, iconBox = iconOf(rect) }
+                entries[#entries + 1] = { kind = "ammo", ammo = ammo, model = ammo.model, name = ammo.name, rect = rect, iconBox = iconOf(rect), well = wellOf(rect) }
             end
             self._entries = entries
             self:_PlaceIcons()
@@ -534,42 +544,45 @@ function Inventory.DefinePanel(ui)
         end,
 
         -- Drawing --------------------------------------------------------------------------------------------------------------------------------
+        -- Everything as the mock-up draws it (see cl_skin.lua for the colors and the fonts).
 
-        -- The frame of a cell: a 2 px frame, a fill, and for a cell with something in it the two tones the games use: the top band as it is, the
-        -- part under it darker, and a darker band for the name, over a thin line of the color of the category. An empty cell is only darker.
-        -- Nothing about the mouse: a cell is not a button.
+        -- A cell: a 2 px frame, the fill, and for a cell with something in it the two tones: the band at the top as it is, everything under it
+        -- darker, the band of the name darker still, and a thin line of the color of the category along the bottom. An empty cell is only
+        -- darker. Nothing about the mouse: a cell is not a button.
         _PaintCell = function(self, rect, item, hidden)
-            local r = self._rects
-            local bw = r.frame
+            local r, P = self._rects, Skin.Palette
+            local bw, rad = r.frame, r.cellRadius
             local filled = item ~= nil and not hidden
-            plate(rect.x, rect.y, rect.w, rect.h, r.radius, tint(filled and "surfaceAlt" or "surface"), C_FRAME, bw)
+            Skin.Plate(rect.x, rect.y, rect.w, rect.h, rad, filled and P.cell or P.cellEmpty, P.edge, bw)
             if not filled then return end
             local ix, iy, iw, ih = rect.x + bw, rect.y + bw, rect.w - 2 * bw, rect.h - 2 * bw
-            local rad = math.max(0, r.radius - bw)
-            draw.RoundedBoxEx(rad, ix, iy + r.topBand, iw, ih - r.topBand, C_SHADE, false, false, true, true)
-            if r.nameBand > 0 then draw.RoundedBoxEx(rad, ix, iy + ih - r.nameBand, iw, r.nameBand, C_SHADE, false, false, true, true) end
-            local c = palette(CATEGORY_ROLE[item.category] or "textMuted")
+            local irad = math.max(0, rad - bw)
+            draw.RoundedBoxEx(irad, ix, rect.y + r.topBand, iw, iy + ih - (rect.y + r.topBand), C_SHADE, false, false, true, true)
+            if r.nameBand > 0 then
+                draw.RoundedBoxEx(irad, ix, rect.y + rect.h - bw - r.nameBand, iw, r.nameBand, C_SHADE, false, false, true, true)
+            end
+            local c = P[CATEGORY_ROLE[item.category] or "muted"] or P.muted
             surface.SetDrawColor(c.r, c.g, c.b, 255)
-            surface.DrawRect(ix + rad, iy + ih - 2, math.max(1, iw - 2 * rad), 2)
+            surface.DrawRect(ix + 1, iy + ih - 2, math.max(1, iw - 2), 2)
         end,
 
-        -- A panel: a plate with its title band (a square of the color of what it holds) and the dark well the content sits in.
+        -- A panel: a plate with a 2 px frame, its title band (a small square of the color of what it holds, the name, how many), the hollow its
+        -- content sits in.
         _PaintPanel = function(self, p, role)
-            local r = self._rects
+            local r, P = self._rects, Skin.Palette
             local bw = r.frame
-            plate(p.x, p.y, p.w, p.h, r.radius + 2, tint("surface"), C_FRAME, bw)
+            Skin.Plate(p.x, p.y, p.w, p.h, r.px(8), P.panel, P.edge, bw)
             if p.head.h > 0 then
                 surface.SetDrawColor(0, 0, 0, 115)
                 surface.DrawRect(p.x + bw, p.head.y + p.head.h - 1, p.w - 2 * bw, 1)
-                local size = math.max(6, math.floor(p.head.h * 0.36))
-                local c = palette(role)
-                draw.RoundedBox(3, p.x + r.px(10), p.head.y + math.floor((p.head.h - size) / 2), size, size, c)
+                local size = r.px(11)
+                draw.RoundedBox(r.px(3), p.x + r.px(10), p.head.y + math.floor((p.head.h - size) / 2), size, size, P[role] or P.accent)
             end
-            if p.well.h > 0 then draw.RoundedBox(4, p.well.x, p.well.y, p.well.w, p.well.h, tint("background")) end
+            if p.well.h > 0 then draw.RoundedBox(r.px(3), p.well.x, p.well.y, p.well.w, p.well.h, P.well) end
         end,
 
         _PaintGrid = function(self, which)
-            local r, state = self._rects, Client.GetState()
+            local r, state, P = self._rects, Client.GetState(), Skin.Palette
             local drag = self._drag and self._drag.started and self._drag.entry
             local cells = which == "inv" and state.cells or r.ctr.cells
             local rectOf = which == "inv" and self._CellRect or self._CtrRect
@@ -588,57 +601,55 @@ function Inventory.DefinePanel(ui)
                 local scroll = which == "inv" and self._scroll.grid or self._scroll.ctr
                 local rows = which == "inv" and r.rows or r.ctr.rows
                 local visible = which == "inv" and r.visibleRows or r.ctr.visibleRows
-                draw.RoundedBox(math.floor(bar.w / 2), bar.x, bar.y, bar.w, bar.h, tint("surface"))
+                draw.RoundedBox(math.floor(bar.w / 2), bar.x, bar.y, bar.w, bar.h, P.head)
                 local span = math.max(1, rows - visible)
                 local thumbH = math.max(math.min(bar.h, r.gap * 4), math.floor(bar.h * visible / math.max(1, rows)))
                 local thumbY = bar.y + math.floor((bar.h - thumbH) * scroll / span)
-                draw.RoundedBox(math.floor(bar.w / 2), bar.x, thumbY, bar.w, thumbH, tint("text", 70))
+                draw.RoundedBox(math.floor(bar.w / 2), bar.x, thumbY, bar.w, thumbH, C_THUMB)
             end
         end,
 
-        -- A row of the hot bar or of the ammunition: the edges of glass (a light outline, a translucent body, a thin light on top), the lower
-        -- half a little darker, a hollow for the icon.
-        _PaintRow = function(self, e)
-            local r = self._rects
-            local rect, rad = e.rect, r.radius + 2
-            plate(rect.x, rect.y, rect.w, rect.h, rad, tint("text", 19), tint("text", 41), 1)
-            local lower = math.floor(rect.h * 0.55)
-            draw.RoundedBoxEx(math.max(0, rad - 1), rect.x + 1, rect.y + lower, rect.w - 2, rect.h - lower - 1, Color(0, 0, 0, 51), false, false, true, true)
-            surface.SetDrawColor(palette("text").r, palette("text").g, palette("text").b, 25)
-            surface.DrawRect(rect.x + rad, rect.y + 1, math.max(1, rect.w - 2 * rad), 1)
-            local well = math.max(4, math.floor(rect.h * 0.1))
-            local size = math.max(1, math.min(rect.h, rect.w) - 2 * well)
-            plate(rect.x + well, rect.y + well, size, size, 5, Color(0, 0, 0, 77), tint("text", 36), 1)
-            local tag = self:_HandTag(e)
-            if tag then plate(tag.x, tag.y, tag.w, tag.h, math.floor(tag.h / 2), tint("success", 70), nil, 1) end
-        end,
-
-        -- The small tag "IN HAND" at the top right of the row of the weapon in the hand: where it is, its font and its words. nil: not that weapon.
+        -- The small tag "IN HAND" at the top right of the row of the weapon in the hand. nil: not that weapon, or no room for it.
         _HandTag = function(self, e)
             if e.kind ~= "tile" or activeClass() ~= e.weapon.class then return nil end
             local r = self._rects
-            local font = sizedFont(Fit.FontSize(e.rect.h, 0.21, 8, 14))
-            local tw, th = sizeIn(font, "IN HAND")
-            local w, h = tw + r.px(12), th + r.px(2)
-            if w > e.rect.w * 0.6 or h > e.rect.h * 0.5 then return nil end
-            return { x = e.rect.x + e.rect.w - w - r.px(7), y = e.rect.y + r.px(6), w = w, h = h, font = font }
+            local font = Skin.Font(r.px(9), 700)
+            local tw = Skin.Measure(font, "IN HAND")
+            local w, h = tw + r.px(12), r.px(15)
+            if w > e.rect.w * 0.5 or h > e.rect.h * 0.5 then return nil end
+            return { x = e.rect.x + e.rect.w - w - r.px(8), y = e.rect.y + r.px(8), w = w, h = h, font = font }
+        end,
+
+        -- A row of the hot bar or of the ammunition, with the edges of glass: a light outline, a translucent body, a thin light along the top,
+        -- the lower half darker, a hollow for the icon.
+        _PaintRow = function(self, e)
+            local r = self._rects
+            local rect, rad = e.rect, r.px(8)
+            Skin.Plate(rect.x, rect.y, rect.w, rect.h, rad, C_GLASS, C_GLASS_EDGE, 1)
+            local lower = math.floor(rect.h * 0.55)
+            draw.RoundedBoxEx(math.max(0, rad - 1), rect.x + 1, rect.y + lower, rect.w - 2, rect.h - lower - 1, C_GLASS_SHADE, false, false, true, true)
+            surface.SetDrawColor(255, 255, 255, 25)
+            surface.DrawRect(rect.x + rad, rect.y + 1, math.max(1, rect.w - 2 * rad), 1)
+            local well = e.well
+            Skin.Plate(well.x, well.y, well.w, well.h, r.px(5), C_HOLLOW, C_HOLLOW_EDGE, 1)
+            local tag = self:_HandTag(e)
+            if tag then draw.RoundedBox(math.floor(tag.h / 2), tag.x, tag.y, tag.w, tag.h, C_HAND) end
         end,
 
         _PaintInfo = function(self, info)
-            local r = self._rects
-            plate(info.rect.x, info.rect.y, info.rect.w, info.rect.h, r.radius, tint("info"), Color(0, 0, 0, 115), 1)
-            plate(info.icon.x, info.icon.y, info.icon.w, info.icon.h, r.radius, tint("surface"), C_FRAME, 1)
+            local r, P = self._rects, Skin.Palette
+            Skin.Plate(info.rect.x, info.rect.y, info.rect.w, info.rect.h, r.px(6), P.info, C_INFO_EDGE, 1)
+            Skin.Plate(info.icon.x, info.icon.y, info.icon.w, info.icon.h, r.px(6), P.cellEmpty, P.edge, 1)
             for _, chip in ipairs(info.chips) do
-                plate(chip.x, chip.y, chip.w, chip.h, math.floor(chip.h / 2), tint("surface"), tint("text", 41), 1)
+                Skin.Plate(chip.x, chip.y, chip.w, chip.h, math.floor(chip.h / 2), P.head, P.edge, 1)
             end
         end,
 
         Paint = function(self, w, h)
             if not self._rects.grid then self:Rebuild() end
-            local r, state = self._rects, Client.GetState()
+            local r = self._rects
             if not r.grid then return end
-
-            draw.RoundedBoxEx(4, 0, 0, w, h, PAL.win, false, false, true, true)
+            draw.RoundedBoxEx(r.px(6), 0, 0, w, h, Skin.Palette.win, false, false, true, true)
             for _, info in ipairs(r.infos) do self:_PaintInfo(info) end
             self:_PaintPanel(r.panels.hot, "danger")
             self:_PaintPanel(r.panels.inv, "accent")
@@ -651,69 +662,66 @@ function Inventory.DefinePanel(ui)
             end
         end,
 
-        -- The text and the marks over the icons. Every text is cut to the room it has, and drawn only where it fits in height too.
+        -- The texts and the marks over the icons. Every text is cut to the room it has.
         PaintOver = function(self, w, h)
-            local r, state = self._rects, Client.GetState()
+            local r, state, P = self._rects, Client.GetState(), Skin.Palette
             if not r.grid then return end
-            local fh = r.fh
+            local px = r.px
             local drag = self._drag and self._drag.started and self._drag.entry
-            local font = r.cellFont
 
-            -- the blocks of information: the name, a line about it, the chips (a small icon, then the words)
+            -- the blocks of information: the name, the line under it, the chips (a coin, then the words)
             for _, info in ipairs(r.infos) do
                 local data = info.data
-                local ty = info.rect.y + math.floor(info.rect.h * 0.36)
-                local ry = info.rect.y + math.floor(info.rect.h * 0.70)
                 if info.textRoom > 0 then
-                    draw.SimpleText(Fit.Text(data.title, nil, info.textRoom, measureIn(info.titleFont)), info.titleFont, info.textX, ty, tint("surfaceText"), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
+                    Skin.Text(Skin.Fit(data.title, info.titleFont, info.textRoom), info.titleFont, info.textX, info.rect.y + px(18), P.text, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER, true)
                     if data.subtitle ~= "" then
-                        draw.SimpleText(Fit.Text(data.subtitle, nil, info.textRoom, measureIn(info.subFont)), info.subFont, info.textX, ry, tint("surfaceTextMuted"), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
+                        Skin.Text(Skin.Fit(data.subtitle, info.subFont, info.textRoom), info.subFont, info.textX, info.rect.y + px(35), P.muted, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER, true)
                     end
                 end
                 for _, chip in ipairs(info.chips) do
-                    local tx = chip.x + r.px(9)
+                    local tx = chip.x + px(10)
                     if chip.icon and COIN then
-                        local size = chip.h - r.px(8)
+                        local size = px(14)
                         surface.SetDrawColor(255, 255, 255, 255)
                         surface.SetMaterial(COIN)
-                        surface.DrawTexturedRect(tx, chip.y + math.floor((chip.h - size) / 2), size, size)
-                        tx = tx + size + r.px(4)
+                        surface.DrawTexturedRect(chip.x + px(8), chip.y + math.floor((chip.h - size) / 2), size, size)
+                        tx = chip.x + px(26)
                     end
-                    draw.SimpleText(chip.text, info.chipFont, tx, chip.y + chip.h / 2, chip.color and palette(chip.color) or tint("surfaceText"), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
+                    Skin.Text(chip.text, info.chipFont, tx, chip.y + chip.h / 2, chip.color and (P[chip.color] or P.text) or P.text, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
                 end
             end
 
-            -- the titles of the panels, and how many
+            -- the titles of the panels, and how many on the right
+            local titleFont, countFont = Skin.Font(px(13.5), 600), Skin.Font(px(12), 500)
             local function title(p, text, count)
-                if p.head.h < fh then return end
-                local x = p.x + r.px(30)
-                local room = p.w - r.px(30) - r.px(8)
-                local countW = 0
+                if p.head.h < px(14) then return end
+                local x, cy = p.x + px(30), p.head.y + p.head.h / 2
+                local room = p.w - px(30) - px(10)
                 if count then
-                    countW = (Draw.TextSize(count, "fontSmall")) + r.px(8)
-                    if countW < room * 0.5 then
-                        put(count, "fontSmall", p.x + p.w - r.px(10), p.head.y + p.head.h / 2, "surfaceTextMuted", TEXT_ALIGN_RIGHT, TEXT_ALIGN_CENTER)
-                    else
-                        countW = 0
+                    local cw = Skin.Measure(countFont, count)
+                    if cw < room * 0.4 then
+                        Skin.Text(count, countFont, p.x + p.w - px(12), cy, P.muted, TEXT_ALIGN_RIGHT, TEXT_ALIGN_CENTER)
+                        room = room - cw - px(8)
                     end
                 end
-                put(Fit.Text(text, "fontSmall", room - countW), "fontSmall", x, p.head.y + p.head.h / 2, "surfaceText", TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
+                Skin.Text(Skin.Fit(text, titleFont, room), titleFont, x, cy, P.text, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER, true)
             end
             local slots = state.limits.slots > 0 and ("/" .. state.limits.slots) or ""
             title(r.panels.hot, "Hot bar", tostring(#state.weapons))
-            title(r.panels.inv, "Inventory", state.usage.slots .. slots)
-            title(r.panels.ammo, "Ammo", #state.ammo > 0 and tostring(#state.ammo) or nil)
-            if r.panels.ctr then title(r.panels.ctr, "Storage", #state.container.items .. "/" .. state.container.cells) end
+            title(r.panels.inv, "Inventory " .. state.usage.slots .. slots)
+            title(r.panels.ammo, "Ammo", (not r.panels.ctr and #state.ammo > 0) and tostring(#state.ammo) or nil)
+            if r.panels.ctr then title(r.panels.ctr, "Storage " .. #state.container.items .. "/" .. state.container.cells) end
 
-            -- the slot numbers of the empty cells, faint
+            -- the cells: the number at the top left, the count at the top right, the name on its band
+            local numberFont, countCellFont, nameFont = r.numberFont, r.countFont, r.nameFont
             local function numbers(which)
                 local cells = which == "inv" and state.cells or r.ctr.cells
                 local rectOf = which == "inv" and self._CellRect or self._CtrRect
                 local items = which == "inv" and self._bySlot or self._ctrBySlot
                 for slot = 1, cells do
                     local rect = rectOf(self, slot)
-                    if rect and not items[slot] and r.cellText + 4 <= rect.h then
-                        draw.SimpleText(Fit.Text("#" .. slot, nil, rect.w - 8, measureIn(font)), font, rect.x + r.frame + 4, rect.y + r.frame + 2, tint("surfaceTextMuted", 110), TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+                    if rect and not items[slot] then
+                        Skin.Text(Skin.Fit("#" .. slot, numberFont, rect.w - px(8)), numberFont, rect.x + px(6), rect.y + math.floor(r.topBand / 2), P.faint, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
                     end
                 end
             end
@@ -724,64 +732,79 @@ function Inventory.DefinePanel(ui)
                 if e.kind == "cell" or e.kind == "ccell" then
                     if drag ~= e then
                         if not hasModel(e.model) then self:_PaintInitial(e) end
-                        -- the slot number at the top left, the count at the top right
-                        local tx, ty = e.rect.x + r.frame + 4, e.rect.y + r.frame + 2
-                        local slotText = Fit.Text("#" .. e.slot, nil, math.floor(e.rect.w * 0.45), measureIn(font))
-                        local slotW = sizeIn(font, slotText)
-                        shadowed(slotText, font, tx, ty, "surfaceTextMuted", TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+                        local cy = e.rect.y + math.floor(r.topBand / 2)
+                        local slotText = Skin.Fit("#" .. e.slot, numberFont, math.floor(e.rect.w * 0.45))
+                        local slotW = Skin.Measure(numberFont, slotText)
+                        Skin.Text(slotText, numberFont, e.rect.x + px(6), cy, P.muted, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER, true)
                         if e.item.count > 1 then
-                            local count = Fit.Text("x" .. Fit.Abbreviate(e.item.count), nil, e.rect.w - slotW - 14, measureIn(font))
-                            shadowed(count, font, e.rect.x + e.rect.w - r.frame - 4, ty, "surfaceText", TEXT_ALIGN_RIGHT, TEXT_ALIGN_TOP)
+                            local count = Skin.Fit("x" .. Fit.Abbreviate(e.item.count), countCellFont, e.rect.w - slotW - px(14))
+                            Skin.Text(count, countCellFont, e.rect.x + e.rect.w - px(6), cy, P.text, TEXT_ALIGN_RIGHT, TEXT_ALIGN_CENTER, true)
                         end
-                        -- the name on its band
                         if r.nameBand > 0 then
-                            local bandY = e.rect.y + e.rect.h - r.frame - r.nameBand
-                            draw.SimpleText(Fit.Text(e.name, nil, e.rect.w - 12, measureIn(font)), font, e.rect.x + e.rect.w / 2, bandY + r.nameBand / 2 - 1, Color(255, 255, 255, 245), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+                            local by = e.rect.y + e.rect.h - r.frame - r.nameBand
+                            Skin.Text(Skin.Fit(e.name, nameFont, e.rect.w - px(12)), nameFont, e.rect.x + e.rect.w / 2, by + r.nameBand / 2, P.text, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER, true)
                         end
                     end
                 elseif e.kind == "tile" or e.kind == "ammo" then
                     if not hasModel(e.model) then self:_PaintInitial(e) end
-                    local textX = e.iconBox.x + e.iconBox.w + math.max(4, math.floor(e.rect.h * 0.18))
-                    local room = e.rect.x + e.rect.w - textX - 6
-                    local second
+                    local nameFontRow, subFont, rightFont = Skin.Font(px(12.5), 600), Skin.Font(px(11), 500), Skin.Font(px(12.5), 700)
+                    local textX = e.rect.x + e.rect.h + px(2)
+                    local right, sub
                     if e.kind == "tile" then
                         local group = groupOf(e.weapon.slot)
-                        second = group >= 0 and ("Key " .. (group + 1)) or "No key"
+                        sub = group >= 0 and ("Key " .. (group + 1)) or "No key"
                     else
-                        second = "x" .. Fit.Abbreviate(e.ammo.count)
+                        sub, right = "carried", "x" .. Fit.Abbreviate(e.ammo.count)
+                    end
+                    local room = e.rect.x + e.rect.w - textX - px(8)
+                    if right then
+                        local rw = Skin.Measure(rightFont, right)
+                        if rw < room * 0.5 then
+                            Skin.Text(right, rightFont, e.rect.x + e.rect.w - px(10), e.rect.y + e.rect.h / 2, P.text, TEXT_ALIGN_RIGHT, TEXT_ALIGN_CENTER, true)
+                            room = room - rw - px(8)
+                        end
                     end
                     local tag = self:_HandTag(e)
                     if tag then
-                        draw.SimpleText("IN HAND", tag.font, tag.x + tag.w / 2, tag.y + tag.h / 2, tint("success"), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+                        Skin.Text("IN HAND", tag.font, tag.x + tag.w / 2, tag.y + tag.h / 2, P.success, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
                     end
-                    local nameRoom = tag and math.min(room, tag.x - textX - 4) or room
-                    local secondToken = "textMuted"
-                    put(Fit.Text(e.name, "fontSmall", nameRoom), "fontSmall", textX, e.rect.y + e.rect.h / 2 - 1, "text", TEXT_ALIGN_LEFT, TEXT_ALIGN_BOTTOM)
-                    put(Fit.Text(second, "fontSmall", room), "fontSmall", textX, e.rect.y + e.rect.h / 2 + 1, secondToken, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+                    local nameRoom = tag and math.min(room, tag.x - textX - px(4)) or room
+                    if room > 0 then
+                        Skin.Text(Skin.Fit(e.name, nameFontRow, nameRoom), nameFontRow, textX, e.rect.y + e.rect.h / 2 - px(8), P.text, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER, true)
+                        Skin.Text(Skin.Fit(sub, subFont, room), subFont, textX, e.rect.y + e.rect.h / 2 + px(8), P.muted, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER, true)
+                    end
                 end
             end
 
-            -- what the keys do: a small key and its word
+            -- what the keys do: a small key and its word, and on the right the key that closes
             do
                 local f = r.footer
-                local keyFont = sizedFont(Fit.FontSize(f.h, 0.32, 8, 16))
-                local _, kh = sizeIn(keyFont, "Ag")
-                local capH = math.min(f.h - 2, kh + r.px(6))
-                local x = f.x + r.px(6)
+                local keyFont, labelFont = Skin.Font(px(10), 600), Skin.Font(px(11), 500)
+                local capH = math.min(f.h - 2, px(18))
+                local capY = f.y + math.min(px(10), math.max(0, f.h - capH))
+                local cy = capY + capH / 2
+                local x = f.x + px(6)
+                local rightText
+                local name = OGP.Keys and OGP.Keys.GetBindingName and OGP.Keys.GetBindingName("ogp_inventory.open")
+                if type(name) == "string" and name ~= "" then rightText = string.upper(name) .. "  close" end
+                local rightW = rightText and (Skin.Measure(labelFont, rightText) + px(16)) or 0
                 local hints = { { "DRAG", "move" }, { "R-DRAG", "half" }, { "CTRL", "one" }, { "DBL-CLICK", state.container and "send across" or "equip" } }
                 for _, hint in ipairs(hints) do
-                    local kw = sizeIn(keyFont, hint[1]) + r.px(12)
-                    local lw = (Draw.TextSize(hint[2], "fontSmall"))
-                    if x + kw + r.px(6) + lw > f.x + f.w then break end
-                    plate(x, f.y + math.floor((f.h - capH) / 2), kw, capH, 4, tint("surfaceAlt"), tint("text", 41), 1)
-                    draw.SimpleText(hint[1], keyFont, x + kw / 2, f.y + f.h / 2, tint("surfaceText"), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
-                    put(hint[2], "fontSmall", x + kw + r.px(6), f.y + f.h / 2, "textMuted", TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
-                    x = x + kw + r.px(6) + lw + r.px(14)
+                    local kw = math.max(px(18), Skin.Measure(keyFont, hint[1]) + px(12))
+                    local lw = Skin.Measure(labelFont, hint[2])
+                    if x + kw + px(6) + lw > f.x + f.w - rightW then break end
+                    Skin.Plate(x, capY, kw, capH, px(4), P.head, P.edge, 1)
+                    Skin.Text(hint[1], keyFont, x + kw / 2, cy, P.text, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+                    Skin.Text(hint[2], labelFont, x + kw + px(6), cy, P.muted, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER, true)
+                    x = x + kw + px(14) + lw
+                end
+                if rightText and x + rightW <= f.x + f.w then
+                    Skin.Text(rightText, labelFont, f.x + f.w - px(6), cy, P.muted, TEXT_ALIGN_RIGHT, TEXT_ALIGN_CENTER, true)
                 end
             end
 
             -- where a drop would land
-            local accent = Theme.Color("accent")
+            local accent = P.accent
             if self._dropTarget == "shelf" then outline(r.panels.hot.well, accent, 2) end
             if self._dropTarget == "ammo" then outline(r.panels.ammo.well, accent, 2) end
             if self._dropCell then
@@ -793,7 +816,7 @@ function Inventory.DefinePanel(ui)
             local carriedDrag = self._drag
             if carriedDrag and carriedDrag.started and carriedDrag.count and carriedDrag.count > 1 then
                 local x, y = self:GetCursor()
-                put(Fit.Abbreviate(carriedDrag.count), "fontSmall", x + 16, y + 16, "text", TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+                Skin.Text(Fit.Abbreviate(carriedDrag.count), Skin.Font(px(12), 700), x + 16, y + 16, P.text, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP, true)
             end
         end,
 

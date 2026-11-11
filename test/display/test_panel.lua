@@ -305,7 +305,8 @@ return function(T, Mock, root, coreRoot)
             end
             for _, e in ipairs(panel._entries) do
                 if e.kind == "cell" and e.icon then
-                    T.truthy(e.icon.w >= e.rect.w * 0.5, "a model that is big enough in its cell at " .. size[1])
+                    T.truthy(e.icon.w >= e.rect.w * 0.35, "a model that is big enough in its cell at " .. size[1])
+                    T.truthy(e.icon.y >= e.rect.y + panel._rects.topBand, "under the band of the number")
                     T.eq(e.icon.w, e.icon.h, "and square")
                 end
             end
@@ -1140,7 +1141,7 @@ return function(T, Mock, root, coreRoot)
         panel:PaintOver(panel:GetSize())
         local texts = {}
         for _, box in ipairs(client:TextBoxes()) do texts[box.text] = true end
-        T.truthy(texts["Storage"] and texts["1/12"] and texts["Inventory"] and texts["4/30"], "titles with the numbers")
+        T.truthy(texts["Storage 1/12"] and texts["Inventory 4/30"], "titles with the numbers")
         local kinds = {}
         for _, leaf in ipairs(panel:LeafRects()) do kinds[leaf.kind] = true end
         T.truthy(kinds.ccell and kinds.cempty, "the chest has its items and its empty cells")
