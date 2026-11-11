@@ -24,6 +24,7 @@ local suites = {
     "display/test_display",
     "display/test_panel",
     "display/test_tabs",
+    "tools/render",
 }
 
 for _, name in ipairs(suites) do
