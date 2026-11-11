@@ -128,6 +128,7 @@ return function(T, Mock, root, coreRoot)
         Inv.Containers.Make(chest, { cells = 18, name = "Safe" })
         Inv.Containers.Open(ply, chest)
         world:Flush()
+        client.env._vguiFlush() -- the game lays the window out before the next frame
         w, h = window:GetSize()
         T.truthy(math.abs(w / h - 1.6) < 0.01, "16:10 with a chest: " .. w .. "x" .. h)
         T.eq(I.Panel()._rects.cell, before, "the cells do not change size")

@@ -12,6 +12,7 @@ local function build()
     if not ui or not ui.Windows then return end -- without OGP UI there is no default display
     Inventory.DefinePanel(ui)
     local Theme, Draw = ui.Theme, ui.Draw
+    local PAL = Inventory.Palette
 
     local function px(n) return math.max(1, math.floor(n * Inventory.Fit.ScreenScale() + 0.5)) end
 
@@ -61,6 +62,10 @@ local function build()
     local function paintTitle(win, w, h)
         local list, active = Tabs.List(), Tabs.Active()
         tabRects = {}
+        -- the bar is dark, whatever the theme; the open tab has the tone of the window under it
+        draw.RoundedBoxEx(4, 1, 1, w - 2, h, PAL.head, true, true, false, false)
+        surface.SetDrawColor(0, 0, 0, 140)
+        surface.DrawRect(1, h, w - 2, 1)
         local x, top = px(18), px(3)
         local bottom = h + 1
         local radius, foot = px(10), px(9)
@@ -69,7 +74,7 @@ local function build()
             local rect = { id = tab.id, x = x, y = top, w = tw, h = bottom - top }
             tabRects[#tabRects + 1] = rect
             if tab.id == active then
-                local c = Theme.Color("background")
+                local c = PAL.win
                 draw.RoundedBoxEx(radius, rect.x, rect.y, rect.w, rect.h, c, true, true, false, false)
                 if surface.DrawPoly then
                     draw.NoTexture()
@@ -91,7 +96,7 @@ local function build()
                     end
                 end
             end
-            Draw.Text(tab.name, "fontBody", rect.x + rect.w / 2, (top + h) / 2 + 1, tab.id == active and "text" or "textMuted", TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+            draw.SimpleText(tab.name, Theme.Font("fontBody"), rect.x + rect.w / 2, (top + h) / 2 + 1, tab.id == active and PAL.text or PAL.textMuted, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
             x = x + tw + px(6)
         end
         -- the dots stay in the middle of the window, whatever the tabs are, unless they would be over a tab or the close button
@@ -99,8 +104,7 @@ local function build()
         if closeW <= 0 then closeW = h end
         local mid = w / 2
         if x + px(12) < mid - px(12) and mid + px(12) < w - closeW - px(10) then
-            local c = Theme.Color("text")
-            for i = -1, 1 do draw.RoundedBox(1, mid + i * px(8) - 1, h / 2 - 1, 3, 3, Color(c.r, c.g, c.b, 45)) end
+            for i = -1, 1 do draw.RoundedBox(1, mid + i * px(8) - 1, h / 2 - 1, 3, 3, Color(255, 255, 255, 40)) end
         end
     end
 
@@ -112,7 +116,7 @@ local function build()
 
     window = ui.Windows.Create("ogp_inventory.window", {
         title = "Inventory", width = px(960), height = px(600), minSize = { px(520), px(420) }, maxSize = { px(1500), px(960) },
-        layout = "fill", layoutOptions = {},
+        layout = "fill", layoutOptions = {}, padding = 0, persist = false,
         build = function() showActive() end,
         PaintTitle = paintTitle,
         OnTitlePress = function(win, x, y, code)

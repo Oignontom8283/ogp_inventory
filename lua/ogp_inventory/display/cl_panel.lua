@@ -30,12 +30,28 @@ local Display = Inventory.Display
 local Fit = Inventory.Fit
 
 -- Sizes at a screen of 1080 pixels high; they grow and shrink with the screen.
-local BASE = { margin = 6, gap = 8, cellGap = 5, cell = 76, cellMin = 44, cellWide = 64, drag = 5, lane = 8, side = 184, info = 50, foot = 30, row = 48 }
+local BASE = { margin = 8, gap = 8, cellGap = 5, cell = 76, cellMin = 44, cellWide = 64, drag = 5, lane = 8, side = 184, info = 50, foot = 30, row = 48 }
 local DOUBLE_CLICK = 0.35
 local MAX_ICONS = 160 -- icons kept for reuse; more than that are given up when they are not shown
 
 -- The color role of a category (a thin line on the cell): a role of the theme, never a color.
 local CATEGORY_ROLE = { weapons = "danger", ammo = "warning", consumables = "success", props = "accent" }
+
+-- The colors of the inventory. They do not follow the colors of the theme: an inventory is drawn like the storage windows of the games it comes
+-- from (dark greys, two tones, white text, a few colors for what things are), and on a theme whose controls are light it would be a grey that
+-- is wrong. The theme still gives the fonts. (A theme that wants another look can replace this table: OGP.Inventory.Palette.)
+Inventory.Palette = Inventory.Palette or {
+    win = Color(75, 75, 75),        -- under everything
+    head = Color(45, 45, 45),       -- the bar of the window, the title of a panel
+    surface = Color(45, 45, 45),    -- a panel, an empty cell
+    surfaceAlt = Color(75, 75, 75), -- a cell with something in it
+    info = Color(60, 60, 60),       -- the blocks of information: lighter than a panel, a plate that does nothing
+    background = Color(30, 30, 30), -- the well a panel's content sits in
+    text = Color(242, 242, 242), textMuted = Color(155, 155, 155),
+    surfaceText = Color(242, 242, 242), surfaceTextMuted = Color(155, 155, 155),
+    success = Color(127, 174, 82), warning = Color(217, 164, 65), danger = Color(204, 90, 64), accent = Color(93, 159, 212),
+}
+local PAL = Inventory.Palette
 
 local function screenScale() return Fit.ScreenScale() end
 
@@ -96,9 +112,18 @@ function Inventory.DefinePanel(ui)
     end
 
     -- a color of the theme, at an alpha (or the same color: no alpha)
+    local function palette(token) return PAL[token] or palette(token) end
     local function tint(token, alpha)
-        local c = Theme.Color(token)
+        local c = palette(token)
         return Color(c.r, c.g, c.b, alpha or c.a)
+    end
+
+    -- texts: a font token of the theme, a color of the palette
+    local function put(text, fontToken, x, y, token, xAlign, yAlign)
+        return draw.SimpleText(text, Theme.Font(fontToken), x, y, palette(token), xAlign, yAlign)
+    end
+    local function putFont(text, fontName, x, y, token, xAlign, yAlign)
+        return draw.SimpleText(text, fontName, x, y, palette(token), xAlign, yAlign)
     end
 
     -- a text with a shadow, as the cells of the games have it: it reads over any model
@@ -523,7 +548,7 @@ function Inventory.DefinePanel(ui)
             local rad = math.max(0, r.radius - bw)
             draw.RoundedBoxEx(rad, ix, iy + r.topBand, iw, ih - r.topBand, C_SHADE, false, false, true, true)
             if r.nameBand > 0 then draw.RoundedBoxEx(rad, ix, iy + ih - r.nameBand, iw, r.nameBand, C_SHADE, false, false, true, true) end
-            local c = Theme.Color(CATEGORY_ROLE[item.category] or "textMuted")
+            local c = palette(CATEGORY_ROLE[item.category] or "textMuted")
             surface.SetDrawColor(c.r, c.g, c.b, 255)
             surface.DrawRect(ix + rad, iy + ih - 2, math.max(1, iw - 2 * rad), 2)
         end,
@@ -537,7 +562,7 @@ function Inventory.DefinePanel(ui)
                 surface.SetDrawColor(0, 0, 0, 115)
                 surface.DrawRect(p.x + bw, p.head.y + p.head.h - 1, p.w - 2 * bw, 1)
                 local size = math.max(6, math.floor(p.head.h * 0.36))
-                local c = Theme.Color(role)
+                local c = palette(role)
                 draw.RoundedBox(3, p.x + r.px(10), p.head.y + math.floor((p.head.h - size) / 2), size, size, c)
             end
             if p.well.h > 0 then draw.RoundedBox(4, p.well.x, p.well.y, p.well.w, p.well.h, tint("background")) end
@@ -579,7 +604,7 @@ function Inventory.DefinePanel(ui)
             plate(rect.x, rect.y, rect.w, rect.h, rad, tint("text", 19), tint("text", 41), 1)
             local lower = math.floor(rect.h * 0.55)
             draw.RoundedBoxEx(math.max(0, rad - 1), rect.x + 1, rect.y + lower, rect.w - 2, rect.h - lower - 1, Color(0, 0, 0, 51), false, false, true, true)
-            surface.SetDrawColor(Theme.Color("text").r, Theme.Color("text").g, Theme.Color("text").b, 25)
+            surface.SetDrawColor(palette("text").r, palette("text").g, palette("text").b, 25)
             surface.DrawRect(rect.x + rad, rect.y + 1, math.max(1, rect.w - 2 * rad), 1)
             local well = math.max(4, math.floor(rect.h * 0.1))
             local size = math.max(1, math.min(rect.h, rect.w) - 2 * well)
@@ -601,7 +626,7 @@ function Inventory.DefinePanel(ui)
 
         _PaintInfo = function(self, info)
             local r = self._rects
-            plate(info.rect.x, info.rect.y, info.rect.w, info.rect.h, r.radius, tint("surfaceAlt"), Color(0, 0, 0, 115), 1)
+            plate(info.rect.x, info.rect.y, info.rect.w, info.rect.h, r.radius, tint("info"), Color(0, 0, 0, 115), 1)
             plate(info.icon.x, info.icon.y, info.icon.w, info.icon.h, r.radius, tint("surface"), C_FRAME, 1)
             for _, chip in ipairs(info.chips) do
                 plate(chip.x, chip.y, chip.w, chip.h, math.floor(chip.h / 2), tint("surface"), tint("text", 41), 1)
@@ -613,6 +638,7 @@ function Inventory.DefinePanel(ui)
             local r, state = self._rects, Client.GetState()
             if not r.grid then return end
 
+            draw.RoundedBoxEx(4, 0, 0, w, h, PAL.win, false, false, true, true)
             for _, info in ipairs(r.infos) do self:_PaintInfo(info) end
             self:_PaintPanel(r.panels.hot, "danger")
             self:_PaintPanel(r.panels.inv, "accent")
@@ -653,7 +679,7 @@ function Inventory.DefinePanel(ui)
                         surface.DrawTexturedRect(tx, chip.y + math.floor((chip.h - size) / 2), size, size)
                         tx = tx + size + r.px(4)
                     end
-                    draw.SimpleText(chip.text, info.chipFont, tx, chip.y + chip.h / 2, chip.color and Theme.Color(chip.color) or tint("surfaceText"), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
+                    draw.SimpleText(chip.text, info.chipFont, tx, chip.y + chip.h / 2, chip.color and palette(chip.color) or tint("surfaceText"), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
                 end
             end
 
@@ -666,12 +692,12 @@ function Inventory.DefinePanel(ui)
                 if count then
                     countW = (Draw.TextSize(count, "fontSmall")) + r.px(8)
                     if countW < room * 0.5 then
-                        Draw.Text(count, "fontSmall", p.x + p.w - r.px(10), p.head.y + p.head.h / 2, "surfaceTextMuted", TEXT_ALIGN_RIGHT, TEXT_ALIGN_CENTER)
+                        put(count, "fontSmall", p.x + p.w - r.px(10), p.head.y + p.head.h / 2, "surfaceTextMuted", TEXT_ALIGN_RIGHT, TEXT_ALIGN_CENTER)
                     else
                         countW = 0
                     end
                 end
-                Draw.Text(Fit.Text(text, "fontSmall", room - countW), "fontSmall", x, p.head.y + p.head.h / 2, "surfaceText", TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
+                put(Fit.Text(text, "fontSmall", room - countW), "fontSmall", x, p.head.y + p.head.h / 2, "surfaceText", TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
             end
             local slots = state.limits.slots > 0 and ("/" .. state.limits.slots) or ""
             title(r.panels.hot, "Hot bar", tostring(#state.weapons))
@@ -730,8 +756,8 @@ function Inventory.DefinePanel(ui)
                     end
                     local nameRoom = tag and math.min(room, tag.x - textX - 4) or room
                     local secondToken = "textMuted"
-                    Draw.Text(Fit.Text(e.name, "fontSmall", nameRoom), "fontSmall", textX, e.rect.y + e.rect.h / 2 - 1, "text", TEXT_ALIGN_LEFT, TEXT_ALIGN_BOTTOM)
-                    Draw.Text(Fit.Text(second, "fontSmall", room), "fontSmall", textX, e.rect.y + e.rect.h / 2 + 1, secondToken, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+                    put(Fit.Text(e.name, "fontSmall", nameRoom), "fontSmall", textX, e.rect.y + e.rect.h / 2 - 1, "text", TEXT_ALIGN_LEFT, TEXT_ALIGN_BOTTOM)
+                    put(Fit.Text(second, "fontSmall", room), "fontSmall", textX, e.rect.y + e.rect.h / 2 + 1, secondToken, TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
                 end
             end
 
@@ -749,7 +775,7 @@ function Inventory.DefinePanel(ui)
                     if x + kw + r.px(6) + lw > f.x + f.w then break end
                     plate(x, f.y + math.floor((f.h - capH) / 2), kw, capH, 4, tint("surfaceAlt"), tint("text", 41), 1)
                     draw.SimpleText(hint[1], keyFont, x + kw / 2, f.y + f.h / 2, tint("surfaceText"), TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
-                    Draw.Text(hint[2], "fontSmall", x + kw + r.px(6), f.y + f.h / 2, "textMuted", TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
+                    put(hint[2], "fontSmall", x + kw + r.px(6), f.y + f.h / 2, "textMuted", TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
                     x = x + kw + r.px(6) + lw + r.px(14)
                 end
             end
@@ -767,7 +793,7 @@ function Inventory.DefinePanel(ui)
             local carriedDrag = self._drag
             if carriedDrag and carriedDrag.started and carriedDrag.count and carriedDrag.count > 1 then
                 local x, y = self:GetCursor()
-                Draw.Text(Fit.Abbreviate(carriedDrag.count), "fontSmall", x + 16, y + 16, "text", TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
+                put(Fit.Abbreviate(carriedDrag.count), "fontSmall", x + 16, y + 16, "text", TEXT_ALIGN_LEFT, TEXT_ALIGN_TOP)
             end
         end,
 
@@ -777,7 +803,7 @@ function Inventory.DefinePanel(ui)
             if letter == "" then letter = "?" end
             local box = entry.iconBox
             local font = sizedFont(Fit.FontSize(math.min(box.w, box.h), 0.5, 10, 32 * 3))
-            Draw.TextFont(letter, font, box.x + box.w / 2, box.y + box.h / 2, "surfaceTextMuted", TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+            putFont(letter, font, box.x + box.w / 2, box.y + box.h / 2, "surfaceTextMuted", TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
         end,
         -- The tooltip --------------------------------------------------------------------------------------------------------------------------
 
