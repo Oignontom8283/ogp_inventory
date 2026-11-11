@@ -208,7 +208,14 @@ function Containers.Snapshot(ply, ent)
     if not store then return { closed = true } end
     local items = {}
     for _, item in ipairs(store.inv.items) do items[#items + 1] = Inventory.Summary(item) end
-    return { id = ent:EntIndex(), name = store.name, cells = store.holder.cells(), items = items, ack = Inventory.Ack(ply) }
+    -- what the block over the chest says: its name, a line (what it is, whose it is), its model, whether it is locked
+    local subtitle = valueOf(store.def.description, ent, "")
+    local owner = ent.CPPIGetOwner and ent:CPPIGetOwner()
+    if IsValid(owner) and owner.Nick then subtitle = "Owner: " .. owner:Nick() .. (subtitle ~= "" and (" · " .. subtitle) or "") end
+    return {
+        id = ent:EntIndex(), name = store.name, cells = store.holder.cells(), items = items, ack = Inventory.Ack(ply),
+        subtitle = tostring(subtitle), model = ent:GetModel(), locked = ent.OGPContainerLocked ~= nil,
+    }
 end
 
 local function sendTo(ply, data)

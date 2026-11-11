@@ -178,44 +178,91 @@ Info.Add("ogp_inventory", function(subject, info)
     end
 end, -1000)
 
--- The line at the top of the window ------------------------------------------------------------------------------------------------------------------
--- Words about the player, in a strip over the panels (their money, their job...). Any addon adds its own; nothing is shown when nobody says
--- anything:
---   OGP.Inventory.Status.Add("my_addon", function() return "Hunger 80 %" end)
+-- The blocks of information over the panels ----------------------------------------------------------------------------------------------------------
+-- The block over what is the player's (a head, a name, a line, a few chips) and the one over a chest. What is in them comes from providers,
+-- and any addon can add to them (a chip with the hunger, a line with the rank...):
+--
+--   OGP.Inventory.Header.Add("my_addon", function(kind, subject, header)
+--       if kind == "player" then header:AddChip("Hunger 80 %", "success") end         -- chips of every provider are put together
+--   end)
+--
+-- `kind`: "player" or "container" (the chest that is open: `subject` is its description, see Client.GetState().container). The title, the line
+-- under it, the model and the bust are set by the first provider that sets one (the ones that come with the addon are the last).
+-- A chip: its words, the color role of the words (success, warning, danger, accent; nothing: the usual), and "coin" for a small coin.
 
-Inventory.Status = Inventory.Status or {}
-local Status = Inventory.Status
-local statusProviders = {}
+Inventory.Header = Inventory.Header or {}
+local Header = Inventory.Header
+local headerProviders, headerOrder = {}, 0
 
-function Status.Add(id, fn)
-    if type(id) ~= "string" or id == "" or type(fn) ~= "function" then error("OGP.Inventory.Status.Add: give an id and a function", 2) end
-    Status.Remove(id)
-    statusProviders[#statusProviders + 1] = { id = id, fn = fn }
+function Header.Add(id, fn, priority)
+    if type(id) ~= "string" or id == "" or type(fn) ~= "function" then error("OGP.Inventory.Header.Add: give an id and a function", 2) end
+    Header.Remove(id)
+    headerOrder = headerOrder + 1
+    headerProviders[#headerProviders + 1] = { id = id, fn = fn, priority = tonumber(priority) or 0, order = headerOrder }
+    table.sort(headerProviders, function(a, b)
+        if a.priority ~= b.priority then return a.priority > b.priority end
+        return a.order < b.order
+    end)
 end
 
-function Status.Remove(id)
-    for i, provider in ipairs(statusProviders) do
-        if provider.id == id then table.remove(statusProviders, i) return true end
+function Header.Remove(id)
+    for i, provider in ipairs(headerProviders) do
+        if provider.id == id then table.remove(headerProviders, i) return true end
     end
     return false
 end
 
--- What the providers say, one after the other.
-function Status.Text()
-    local words = {}
-    for _, provider in ipairs(statusProviders) do
-        local ok, text = pcall(provider.fn)
-        if ok and type(text) == "string" and text ~= "" then words[#words + 1] = text end
-    end
-    return table.concat(words, "     ")
+local HeaderBuilder = {}
+HeaderBuilder.__index = HeaderBuilder
+function HeaderBuilder:SetTitle(value) if self.data.title == "" then self.data.title = text(value) or "" end end
+function HeaderBuilder:SetSubtitle(value) if self.data.subtitle == "" then self.data.subtitle = text(value) or "" end end
+function HeaderBuilder:SetModel(value) if self.data.model == nil and type(value) == "string" and value ~= "" then self.data.model = value end end
+function HeaderBuilder:SetBust(ply) if self.data.bust == nil and ply ~= nil then self.data.bust = ply end end
+function HeaderBuilder:AddChip(word, color, icon)
+    word = text(word)
+    if not word or self.seen[word] then return end
+    self.seen[word] = true
+    self.data.chips[#self.data.chips + 1] = { text = word, color = color, icon = icon }
 end
 
--- DarkRP's money, when the game mode has it.
-Status.Add("ogp_inventory.money", function()
-    local ply = LocalPlayer and LocalPlayer()
-    if not ply or not IsValid(ply) or not ply.getDarkRPVar then return nil end
-    local money = ply:getDarkRPVar("money")
-    if type(money) ~= "number" then return nil end
-    if DarkRP and DarkRP.formatMoney then return DarkRP.formatMoney(money) end
-    return "$" .. money
-end)
+local headerWarned = {}
+
+-- What the block says: { title, subtitle, model, bust, chips = { { text, color, icon } } }.
+function Header.Build(kind, subject)
+    local builder = setmetatable({ data = { title = "", subtitle = "", chips = {} }, seen = {} }, HeaderBuilder)
+    for _, provider in ipairs(headerProviders) do
+        local ok, err = pcall(provider.fn, kind, subject, builder)
+        if not ok and not headerWarned[provider.id] then
+            headerWarned[provider.id] = true
+            ErrorNoHalt("[OGP Inventory] the header of '" .. provider.id .. "' failed: " .. tostring(err) .. "\n")
+        end
+    end
+    return builder.data
+end
+
+-- What comes with the addon: the name of the player and their job (DarkRP's), their money, the cells used; for a chest its name, what it is,
+-- whether it is locked, how full it is.
+Header.Add("ogp_inventory", function(kind, subject, header)
+    local state = Inventory.Client.GetState()
+    if kind == "player" then
+        local ply = LocalPlayer and LocalPlayer()
+        if ply and IsValid(ply) then
+            header:SetTitle(ply:Nick())
+            local job = ply.getDarkRPVar and ply:getDarkRPVar("job")
+            if type(job) == "string" then header:SetSubtitle(job) end
+            header:SetBust(ply)
+            local money = ply.getDarkRPVar and ply:getDarkRPVar("money")
+            if type(money) == "number" then
+                header:AddChip((DarkRP and DarkRP.formatMoney) and DarkRP.formatMoney(money) or ("$" .. money), nil, "coin")
+            end
+        end
+        header:SetTitle("Inventory")
+        header:AddChip("Slots " .. state.usage.slots .. (state.limits.slots > 0 and ("/" .. state.limits.slots) or ""))
+    elseif kind == "container" then
+        header:SetTitle(subject.name)
+        header:SetSubtitle(subject.subtitle)
+        header:SetModel(subject.model)
+        if subject.locked ~= nil then header:AddChip(subject.locked and "Locked" or "Unlocked", subject.locked and "danger" or "success") end
+        header:AddChip("Storage " .. #subject.items .. "/" .. subject.cells)
+    end
+end, -1000)

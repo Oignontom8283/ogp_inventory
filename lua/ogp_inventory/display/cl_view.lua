@@ -1,38 +1,153 @@
--- The display that comes with the addon: a wide window made with OGP UI (so it follows the theme) that holds the panel of cl_panel.lua: the
--- grid of cells with the models, the shelf of the weapons carried, the ammunition, the details of an item. An addon that brings another
--- display replaces it (see cl_display.lua). The window grows with the screen (900 x 580 at 1080 pixels high).
+-- The display that comes with the addon: a window made with OGP UI (so it follows the theme). The bar at the top is a menu of tabs (see
+-- cl_tabs.lua: "Inventory" is ours, any addon can add one); the inventory tab holds the panel of cl_panel.lua. An addon that brings another
+-- display replaces all of it (see cl_display.lua). The window is 960 x 600 at 1080 pixels high, 1240 x 775 with a chest open (16:10 both
+-- ways, and wide enough for the cells to keep their size).
 
 local Inventory = OGP.Inventory
 local Display = Inventory.Display
+local Tabs = Inventory.Tabs
 
 local function build()
     local ui = OGP.UI
     if not ui or not ui.Windows then return end -- without OGP UI there is no default display
     Inventory.DefinePanel(ui)
+    local Theme, Draw = ui.Theme, ui.Draw
 
-    local scale = Inventory.Fit.ScreenScale()
-    local function px(n) return math.floor(n * scale + 0.5) end
+    local function px(n) return math.max(1, math.floor(n * Inventory.Fit.ScreenScale() + 0.5)) end
 
     local panel
-    local window = ui.Windows.Create("ogp_inventory.window", {
-        title = "Inventory", width = px(900), height = px(580), minSize = { px(520), px(420) }, maxSize = { px(1280), px(960) },
+    local window, contents = nil, {} -- the panel of each tab, made the first time the tab is shown
+
+    local function content(id)
+        if not window or not IsValid(window:GetContent()) then return nil end
+        local c = contents[id]
+        if IsValid(c) then return c end
+        local tab = Tabs.Get(id)
+        if not tab then return nil end
+        c = ui.Create("Panel", window:GetContent(), { Layout = { "fill", {} } })
+        contents[id] = c
+        local ok, err = pcall(tab.Build, c, window)
+        if not ok then ErrorNoHalt("[OGP Inventory] the tab '" .. id .. "' failed to build: " .. tostring(err) .. "\n") end
+        return c
+    end
+
+    -- Shows the panel of the active tab and hides the others, and tells the tabs when they are shown and left.
+    local current
+    local function showActive()
+        if not window then return end
+        local id = Tabs.Active()
+        if not Tabs.Get(id) then id = Tabs.INVENTORY end
+        for other, c in pairs(contents) do
+            if other ~= id and IsValid(c) then c:SetVisible(false) end
+        end
+        local c = content(id)
+        if not IsValid(c) then return end
+        c:SetVisible(true)
+        if current ~= id then
+            local left = current and Tabs.Get(current)
+            if left and left.OnHide and IsValid(contents[current]) then pcall(left.OnHide, contents[current]) end
+            current = id
+            local tab = Tabs.Get(id)
+            if tab and tab.OnShow then pcall(tab.OnShow, c) end
+        end
+        window:GetContent():InvalidateLayout(true) -- the window gives the tab its size, and the tab gives it to what is in it
+        c:InvalidateLayout(true)
+    end
+
+    -- The bar of the window: the tabs, with curved feet for the open one that join it to the window under it, and three dots in the middle of
+    -- what is left, where the window is taken to move it.
+    local tabRects = {}
+
+    local function paintTitle(win, w, h)
+        local list, active = Tabs.List(), Tabs.Active()
+        tabRects = {}
+        local x, top = px(18), px(3)
+        local bottom = h + 1
+        local radius, foot = px(10), px(9)
+        for _, tab in ipairs(list) do
+            local tw = (Draw.TextSize(tab.name, "fontBody")) + px(34)
+            local rect = { id = tab.id, x = x, y = top, w = tw, h = bottom - top }
+            tabRects[#tabRects + 1] = rect
+            if tab.id == active then
+                local c = Theme.Color("background")
+                draw.RoundedBoxEx(radius, rect.x, rect.y, rect.w, rect.h, c, true, true, false, false)
+                if surface.DrawPoly then
+                    draw.NoTexture()
+                    surface.SetDrawColor(c.r, c.g, c.b, c.a)
+                    -- a foot: the area between the baseline, the side of the tab and a curve that bows toward the corner
+                    for _, side in ipairs({ -1, 1 }) do
+                        local cx = side < 0 and rect.x or rect.x + rect.w
+                        local ax, ay, bx, by = cx + side * foot, bottom, cx, bottom - foot
+                        local previous = { x = ax, y = ay }
+                        for i = 1, 6 do
+                            local t = i / 6
+                            local qx = (1 - t) ^ 2 * ax + 2 * t * (1 - t) * cx + t ^ 2 * bx
+                            local qy = (1 - t) ^ 2 * ay + 2 * t * (1 - t) * bottom + t ^ 2 * by
+                            local pts = { { x = cx, y = bottom }, previous, { x = qx, y = qy } }
+                            if side > 0 then pts = { pts[1], pts[3], pts[2] } end -- the points go round the same way on both sides
+                            surface.DrawPoly(pts)
+                            previous = { x = qx, y = qy }
+                        end
+                    end
+                end
+            end
+            Draw.Text(tab.name, "fontBody", rect.x + rect.w / 2, (top + h) / 2 + 1, tab.id == active and "text" or "textMuted", TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+            x = x + tw + px(6)
+        end
+        -- the dots stay in the middle of the window, whatever the tabs are, unless they would be over a tab or the close button
+        local closeW = Theme.Number("closeWidth")
+        if closeW <= 0 then closeW = h end
+        local mid = w / 2
+        if x + px(12) < mid - px(12) and mid + px(12) < w - closeW - px(10) then
+            local c = Theme.Color("text")
+            for i = -1, 1 do draw.RoundedBox(1, mid + i * px(8) - 1, h / 2 - 1, 3, 3, Color(c.r, c.g, c.b, 45)) end
+        end
+    end
+
+    local function tabAt(x, y)
+        for _, rect in ipairs(tabRects) do
+            if x >= rect.x and x < rect.x + rect.w and y >= rect.y and y < rect.y + rect.h then return rect.id end
+        end
+    end
+
+    window = ui.Windows.Create("ogp_inventory.window", {
+        title = "Inventory", width = px(960), height = px(600), minSize = { px(520), px(420) }, maxSize = { px(1500), px(960) },
         layout = "fill", layoutOptions = {},
-        build = function(content) panel = ui.Create("InventoryPanel", content) end,
+        build = function() showActive() end,
+        PaintTitle = paintTitle,
+        OnTitlePress = function(win, x, y, code)
+            if code ~= MOUSE_LEFT then return false end
+            local id = tabAt(x, y)
+            if id then Tabs.Select(id) return true end
+            return false
+        end,
+        TitleCursor = function(win, x, y) if tabAt(x, y) then return "hand" end end,
         OnClose = function()
             if IsValid(panel) then panel:CancelDrag() end
             Inventory.Client.CloseContainer() -- closing the window closes the chest
         end,
     })
 
+    -- The tab of the inventory itself.
+    Tabs.Add(Tabs.INVENTORY, { name = "Inventory", order = 0, Build = function(c) panel = ui.Create("InventoryPanel", c) end })
+    hook.Add("OGPInventory.TabSelected", "OGPInventory.View", showActive)
+    hook.Add("OGPInventory.TabsChanged", "OGPInventory.View", function()
+        for id, c in pairs(contents) do
+            if not Tabs.Get(id) and IsValid(c) then c:Remove() contents[id] = nil end
+        end
+        showActive()
+    end)
+
     -- With a chest open the window is wide enough for two grids; it takes its size back when the chest is closed.
     local function widen(on)
         local rect = window:GetRect()
-        local w = on and px(1380) or px(900)
-        if rect.w == w then return end
-        window:SetLimits({ minW = px(520), minH = px(420), maxW = on and px(1500) or px(1280), maxH = px(960) })
-        window:SetRect({ x = rect.x - math.floor((w - rect.w) / 2), y = rect.y, w = w, h = rect.h })
+        local w, h = on and px(1240) or px(960), on and px(775) or px(600)
+        if rect.w == w and rect.h == h then return end
+        window:SetLimits({ minW = px(520), minH = px(420), maxW = px(1500), maxH = px(960) })
+        window:SetRect({ x = rect.x - math.floor((w - rect.w) / 2), y = rect.y - math.floor((h - rect.h) / 2), w = w, h = h })
     end
     hook.Add("OGPInventory.ContainerOpened", "OGPInventory.View", function()
+        Tabs.Select(Tabs.INVENTORY)
         Display.Open()
         if window:IsOpen() then widen(true) end
     end)
@@ -55,6 +170,7 @@ local function build()
             if Display.IsHidden("inventory") then return end
             window:Open()
             widen(Inventory.Client.GetState().container ~= nil)
+            showActive()
             if IsValid(panel) then panel:Rebuild() end
         end,
         Close = function()
@@ -64,6 +180,7 @@ local function build()
         IsOpen = function() return window:IsOpen() end,
     })
     Inventory.Panel = function() return panel end
+    Inventory.Window = function() return window end
 end
 
 hook.Add("OGP.Ready", "OGPInventory.View", build)

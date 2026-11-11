@@ -13,7 +13,7 @@
 --     state.limits      { slots, weight, stack, item_weight, categories = { id = n } }   (0: no limit)
 --     state.usage       { slots, weight, categories = { id = n } }
 --     state.ammo        the ammunition carried in the game: { { name, count, model }, ... }
---     state.container   the chest that is open, or nil: { id, name, cells, items = { same as state.items } }
+--     state.container   the chest that is open, or nil: { id, name, subtitle, model, locked, cells, items = { same as state.items } }
 --     state.weapons     the weapons carried, read from the game on this client (the slot and the name of a weapon are only right here: DarkRP
 --                       defines them on the client): { { class, name, model, slot, slotPos }, ... }
 --   OGP.Inventory.Client.Move(from, to, count)   .Sort()   .UseSlot(slot, action, count)   .UnequipAmmo(name, count, slot)
@@ -379,7 +379,10 @@ function Client.ReceiveContainer(received)
     if received.closed then
         server.container = nil
     else
-        server.container = { id = received.id, name = tostring(received.name or "Chest"), cells = tonumber(received.cells) or 0, items = type(received.items) == "table" and received.items or {} }
+        server.container = {
+            id = received.id, name = tostring(received.name or "Chest"), cells = tonumber(received.cells) or 0, items = type(received.items) == "table" and received.items or {},
+            subtitle = tostring(received.subtitle or ""), model = type(received.model) == "string" and received.model or nil, locked = received.locked,
+        }
         server.ack = math.max(server.ack, tonumber(received.ack) or 0)
         local waiting = {}
         for _, op in ipairs(pending) do

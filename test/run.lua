@@ -23,6 +23,7 @@ local suites = {
     "display/test_fit",
     "display/test_display",
     "display/test_panel",
+    "display/test_tabs",
 }
 
 for _, name in ipairs(suites) do

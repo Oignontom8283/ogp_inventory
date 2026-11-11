@@ -269,7 +269,7 @@ return function(T, Mock, root, coreRoot)
         panel:Paint(900, 600)
         panel:PaintOver(900, 600)
         T.truthy(#client:TextBoxes() > 25, "texts checked: " .. #client:TextBoxes())
-        T.truthy(#panel:LeafRects() > 60, "cells, tiles and rows checked: " .. #panel:LeafRects())
+        T.truthy(#panel:LeafRects() > 40, "cells, tiles and rows checked: " .. #panel:LeafRects())
         local kinds = {}
         for _, leaf in ipairs(panel:LeafRects()) do kinds[leaf.kind] = true end
         T.truthy(kinds.cell and kinds.tile and kinds.ammo and kinds.empty, "every kind of cell is there")
@@ -430,9 +430,9 @@ return function(T, Mock, root, coreRoot)
             panel:PaintOver(panel:GetSize())
             return table.concat(client:DrawnText(), "|")
         end
-        T.falsy(texts():find("In hand", 1, true))
+        T.falsy(texts():find("IN HAND", 1, true))
         ply.activeWeapon = ply:GetWeapon("weapon_smg1")
-        T.contains(texts(), "In hand")
+        T.contains(texts(), "IN HAND")
 
         local tile = entryOf(panel, "tile", function(e) return e.weapon.class == "weapon_pistol" end)
         local cx, cy = center(tile.rect)
@@ -784,13 +784,13 @@ return function(T, Mock, root, coreRoot)
         hover(client, panel, fx + 40, fy + 40)
         panel:SetSize(700, 460)
         panel:Rebuild()
-        local rect = panel:_CellRect(14)
+        local rect = panel:_CellRect(8)
         local tx, ty = center(rect)
         hover(client, panel, tx, ty)
         panel:OnMouseReleased(env.MOUSE_LEFT)
-        T.truthy(layout(C.GetState()):find("14:cratex5", 1, true), "in the cell under the mouse at the new size")
+        T.truthy(layout(C.GetState()):find("8:cratex5", 1, true), "in the cell under the mouse at the new size")
         world:Flush()
-        T.eq(Inv.At(ply, 14).count, 5)
+        T.eq(Inv.At(ply, 8).count, 5)
     end)
 
     -- What the real game does that a tidy test would not --------------------------------------------------------------------------------------
@@ -1129,12 +1129,18 @@ return function(T, Mock, root, coreRoot)
         local r = panel._rects
         T.truthy(r.ctr, "a second grid")
         T.eq(r.ctr.cell, r.cell, "the same cells")
-        T.truthy(r.panels.inv.x + r.panels.inv.w <= r.panels.ammo.x and r.panels.ammo.x + r.panels.ammo.w <= r.panels.ctr.x, "hot bar, inventory, ammunition, then the chest, side by side")
+        T.eq(r.panels.hot.x, r.panels.ammo.x, "the hot bar and the ammunition are one over the other")
+        T.truthy(r.panels.hot.y + r.panels.hot.h <= r.panels.ammo.y, "the hot bar over the ammunition")
+        T.truthy(r.panels.hot.x + r.panels.hot.w <= r.panels.inv.x and r.panels.inv.x + r.panels.inv.w <= r.panels.ctr.x, "then the inventory, then the chest, side by side")
+        T.eq(#r.infos, 2, "a block of information for the player and one for the chest")
+        T.eq(r.infos[1].rect.x, r.panels.hot.x, "the player's block starts over the hot bar")
+        T.truthy(r.infos[1].rect.x + r.infos[1].rect.w >= r.panels.inv.x + r.panels.inv.w - 1, "and goes as far as the inventory")
+        T.eq(r.infos[2].rect.x, r.panels.ctr.x, "the chest's block is over the chest")
         client:ClearDrawn()
         panel:PaintOver(panel:GetSize())
         local texts = {}
         for _, box in ipairs(client:TextBoxes()) do texts[box.text] = true end
-        T.truthy(texts["Safe 1/12"] and texts["Inventory 4/30"], "titles with the numbers")
+        T.truthy(texts["Storage"] and texts["1/12"] and texts["Inventory"] and texts["4/30"], "titles with the numbers")
         local kinds = {}
         for _, leaf in ipairs(panel:LeafRects()) do kinds[leaf.kind] = true end
         T.truthy(kinds.ccell and kinds.cempty, "the chest has its items and its empty cells")
@@ -1272,28 +1278,47 @@ return function(T, Mock, root, coreRoot)
         T.contains("|" .. table.concat(texts, "|") .. "|", "|brick|")
         T.contains("|" .. table.concat(texts, "|") .. "|", "|Quantity|8|Stack|64|")
     end)
-    T.test("the strip at the top says what addons say about the player, and is not there when nobody says anything; a cell does not light up under the mouse", function()
+    T.test("the blocks of information say what addons say about the player and about the chest; a cell does not light up under the mouse", function()
         local _, _, client, _, _, panel = opened()
-        local Status = client.env.OGP.Inventory.Status
-        panel:SetSize(900, 560)
+        local Header = client.env.OGP.Inventory.Header
+        panel:SetSize(950, 562)
         panel:Rebuild()
-        T.eq(panel._rects.status, nil, "nothing to say: no strip")
-        Status.Add("t", function() return "$ 75 789.45" end)
-        Status.Add("broken", function() error("kaboom") end)
-        Status.Add("empty", function() return "" end)
+        T.eq(panel._rects.infos[1].data.title, "alice", "the name of the player")
+        Header.Add("t", function(kind, subject, header)
+            if kind == "player" then
+                header:SetTitle("Nope")
+                header:SetSubtitle("Citizen")
+                header:AddChip("Hunger 80 %", "success")
+                header:AddChip("Slots 4/30")
+            end
+        end)
+        Header.Add("broken", function() error("kaboom") end)
+        Header.Add("second", function(kind, subject, header)
+            header:SetSubtitle("Second")
+            header:AddChip("Hunger 80 %")
+            header:AddChip("Thirst 20 %", "danger")
+        end)
         panel:Rebuild()
-        T.truthy(panel._rects.status, "a strip")
+        local data = panel._rects.infos[1].data
+        T.eq(data.title, "Nope", "the first provider that sets the title wins, above the default")
+        T.eq(data.subtitle, "Citizen")
+        local words = {}
+        for _, chip in ipairs(data.chips) do words[#words + 1] = chip.text end
+        local joined = "|" .. table.concat(words, "|") .. "|"
+        T.contains(joined, "|Hunger 80 %|")
+        T.contains(joined, "|Thirst 20 %|", "the chips of every provider are put together")
+        T.eq(select(2, joined:gsub("|Hunger 80 %%|", "|")), 1, "the same words once")
         client:ClearDrawn()
         panel:PaintOver(panel:GetSize())
-        local seen = false
-        for _, box in ipairs(client:TextBoxes()) do if box.text == "$ 75 789.45" then seen = true end end
-        T.truthy(seen, "with the words")
-        assertFits(client, panel, "with a strip")
-        Status.Remove("t")
-        Status.Remove("broken")
-        Status.Remove("empty")
+        local seen = {}
+        for _, box in ipairs(client:TextBoxes()) do seen[box.text] = true end
+        T.truthy(seen["Nope"] and seen["Citizen"], "the title and the line are drawn")
+        assertFits(client, panel, "with chips")
+        Header.Remove("t")
+        Header.Remove("broken")
+        Header.Remove("second")
         panel:Rebuild()
-        T.eq(panel._rects.status, nil)
+        T.eq(panel._rects.infos[1].data.title, "alice")
 
         -- no cell is a button: the same drawing whether the mouse is over a cell or not
         local function drawing()
