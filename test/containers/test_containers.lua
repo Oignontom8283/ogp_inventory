@@ -259,17 +259,34 @@ return function(T, Mock, root, coreRoot)
         Inv.Containers.Make(chest, { cells = 12, name = "Basic Container", description = "A wooden crate to keep things in." })
         Inv.AddTo(Inv.Containers.Get(chest).holder, Inv.NewItem(Inv.GetHandler("ogp_inventory.prop"), "brick", {}, { model = "models/brick.mdl", count = 3, weight = 1 }), 1)
         ply.traceHit = { entity = chest }
+        local Card = client.env.OGP.Inventory.ContainerCard
+        -- what the card says: every text of it, "" when it shows nothing
         local function shown()
-            client:ClearDrawn()
-            client.env.hook.Run("HUDPaint")
-            return table.concat(client:DrawnText(), "|")
+            local card = Card.Update()
+            local spec = card and card:GetSpec()
+            if not spec then return "" end
+            local texts = { spec.title, spec.subtitle, spec.description or "" }
+            for _, stat in ipairs(spec.stats or {}) do texts[#texts + 1] = stat[1] .. " " .. stat[2] end
+            for _, tag in ipairs(spec.tags or {}) do texts[#texts + 1] = tag[1] end
+            for _, hint in ipairs(spec.hints or {}) do texts[#texts + 1] = hint end
+            return table.concat(texts, "|")
         end
         local texts = shown()
         T.contains(texts, "Basic Container")
         T.contains(texts, "Owner: " .. ply:Nick())
-        T.contains(texts, "Storage: 1/12")
+        T.contains(texts, "Storage 1/12")
         T.contains(texts, "A wooden crate")
         T.contains(texts, "Unlocked")
+        T.contains(texts, ": open", "the key that opens it")
+        local card = Card.Update()
+        T.eq(card:GetSpec().model, chest:GetModel(), "with the model of the container")
+        world.time = world.time + 1
+        Card.Update()
+        T.truthy(card:IsVisible(), "it shows after a moment")
+        local x1 = card:GetPos()
+        chest:SetPos(server.env.Vector(60, -40, 0)) -- the container moves on the screen: the card follows
+        Card.Update()
+        T.truthy(card:GetPos() ~= x1, "it follows")
         Inv.Containers.SetLocked(chest, true, ply)
         T.contains(shown(), "Locked")
         T.falsy(shown():find("Unlocked", 1, true))

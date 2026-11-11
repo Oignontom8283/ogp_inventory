@@ -143,12 +143,20 @@ function Inventory.DefineCard(ui)
                 if self._icon.OGPModel ~= model then
                     self._icon:SetModel(model)
                     self._icon.OGPModel = model
+                    if Inventory.EnsureIcon then Inventory.EnsureIcon(self._icon, model) end
                 end
                 self._icon:SetVisible(true)
             elseif IsValid(self._icon) then
                 self._icon:SetVisible(false)
             end
-            -- beside the thing, on its right, or on its left when there is no room; always on the screen
+            self:Place(anchor)
+            self._showAt = SysTime() + DELAY
+            self:SetVisible(false)
+        end,
+
+        -- Beside `anchor` (a rectangle of the screen), on its right, or on its left when there is no room; always on the screen. A card
+        -- that follows something that moves (a container in the world) is placed again at each frame.
+        Place = function(self, anchor)
             local w, h = self:GetSize()
             local sw, sh = ScrW(), ScrH()
             local x, y = sw - w, 0
@@ -156,9 +164,7 @@ function Inventory.DefineCard(ui)
                 x, y = anchor.x + anchor.w + px(10), anchor.y - px(4)
                 if x + w > sw then x = anchor.x - w - px(10) end
             end
-            self:SetPos(math.max(0, math.min(x, sw - w)), math.max(0, math.min(y, sh - h)))
-            self._showAt = SysTime() + DELAY
-            self:SetVisible(false)
+            self:SetPos(math.floor(math.max(0, math.min(x, sw - w))), math.floor(math.max(0, math.min(y, sh - h))))
         end,
 
         Hide = function(self)

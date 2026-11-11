@@ -98,6 +98,41 @@ function Types.Entity(ENT, id)
     function ENT:OnDuplicated()
         if SERVER and Containers.ForgetCopy then Containers.ForgetCopy(self) end
     end
+    if def.display and CLIENT then
+        -- what is on display stands on top, turning slowly, never bigger than about a crate
+        function ENT:Draw()
+            self:DrawModel()
+            local model = self:GetNW2String("OGPInv.Show", "")
+            local shown = self.OGPShown
+            if model == "" then
+                if IsValid(shown) then shown:Remove() end
+                return
+            end
+            if not IsValid(shown) or shown.OGPModel ~= model then
+                if IsValid(shown) then shown:Remove() end
+                shown = ClientsideModel(model, RENDERGROUP_OPAQUE)
+                if not IsValid(shown) then return end
+                shown:SetNoDraw(true)
+                shown.OGPModel = model
+                local size = shown:OBBMaxs() - shown:OBBMins()
+                local biggest = math.max(size.x, size.y, size.z, 1)
+                shown.OGPScale = biggest > 24 and 24 / biggest or 1
+                shown:SetModelScale(shown.OGPScale, 0)
+                self.OGPShown = shown
+            end
+            local center, top = self:OBBCenter(), self:OBBMaxs().z
+            local ang = self:GetAngles()
+            ang:RotateAroundAxis(ang:Up(), (CurTime() * 30) % 360)
+            local lift = -shown:OBBMins().z * shown.OGPScale + 0.5
+            shown:SetPos(self:LocalToWorld(Vector(center.x, center.y, top)) + self:GetUp() * lift)
+            shown:SetAngles(ang)
+            shown:SetupBones()
+            shown:DrawModel()
+        end
+        function ENT:OnRemove()
+            if IsValid(self.OGPShown) then self.OGPShown:Remove() end
+        end
+    end
     ENT.SpawnFunction = spawnFunction(def)
     return ENT
 end
@@ -118,14 +153,14 @@ function Types.Add(id, def)
             match = function(ent) return ent:GetClass() == def.class end,
             cells = def.cells, name = def.name, description = def.description, categories = def.categories,
             sounds = def.sounds, sequences = def.sequences, lid = def.lid, noInput = def.noInput, consumable = def.consumable,
-            fill = def.fill, refill = def.refill, onClose = def.onClose, CanOpen = def.CanOpen, denySound = def.denySound,
+            fill = def.fill, refill = def.refill, onClose = def.onClose, CanOpen = def.CanOpen, denySound = def.denySound, display = def.display,
         })
     end
 end
 
 -- The types ---------------------------------------------------------------------------------------------------------------------------------------
 
--- Only the owner (and an admin) opens it; a chest nobody owns is anyone's.
+-- Only the owner (and an admin) opens it; a container nobody owns is anyone's.
 local function ownerOnly(ply, ent)
     local owner = ent.CPPIGetOwner and ent:CPPIGetOwner()
     if IsValid(owner) and owner ~= ply and not (ply.IsAdmin and ply:IsAdmin()) then return false, "that is not yours" end
@@ -141,74 +176,125 @@ local function sparks(ent)
     util.Effect("ManhackSparks", data)
 end
 
-Types.Add("basic", {
-    file = true,
-    name = "Basic Container", model = "models/props_junk/wood_crate001a.mdl", cells = 12,
-    description = "A common supply container, nothing else.",
-    sounds = { open = "doors/door_metal_thin_open1.wav", close = "doors/door_metal_thin_close2.wav" },
+-- What is put in it is destroyed when it is closed.
+local function destroyOnClose(ent, store)
+    if #store.inv.items == 0 then return end
+    store.inv.items = {}
+    store.holder.changed()
+    ent:EmitSound("MetalVehicle.ImpactSoft")
+    sparks(ent)
+end
+
+-- Every model and sound here is of the game itself (Half-Life 2 and Garry's Mod): nothing of another addon.
+local WOOD = { open = "physics/wood/wood_box_impact_soft1.wav", close = "physics/wood/wood_box_impact_soft3.wav" }
+local CARDBOARD = { open = "physics/cardboard/cardboard_box_impact_soft1.wav", close = "physics/cardboard/cardboard_box_impact_soft2.wav" }
+local PLASTIC = { open = "physics/plastic/plastic_box_impact_soft1.wav", close = "physics/plastic/plastic_box_impact_soft2.wav" }
+local METAL_DOOR = { open = "doors/door_metal_thin_open1.wav", close = "doors/door_metal_thin_close2.wav" }
+local HEAVY_DOOR = { open = "doors/door_metal_medium_open1.wav", close = "doors/door_metal_medium_close1.wav" }
+local LOCKER = { open = "doors/door_metal_thin_open1.wav", close = "doors/door_metal_thin_close2.wav" }
+local DRAWER = { open = "physics/wood/wood_furniture_impact_soft1.wav", close = "physics/wood/wood_furniture_impact_soft2.wav" }
+local AMMO_CRATE = { open = "items/ammocrate_open.wav", close = "items/ammocrate_close.wav" }
+local CRATE_ANIM = { open = "Open", close = "Close" }
+
+Types.Add("basic", { file = true,
+    name = "Crate", model = "models/props_junk/wood_crate001a.mdl", cells = 12,
+    description = "A wooden crate for anything.", sounds = WOOD,
 })
 
-Types.Add("mega", {
-    file = true,
-    name = "Mega Container", model = "models/props_lab/partsbin01.mdl", cells = 60, admin = true,
-    description = "Can store a lot of things.",
-    sounds = { open = "doors/door_metal_medium_open1.wav", close = "doors/door_metal_medium_close1.wav" },
+Types.Add("double", { file = true,
+    name = "Double Crate", model = "models/props_junk/wood_crate002a.mdl", cells = 24,
+    description = "A long wooden crate, twice the room.", sounds = WOOD,
 })
 
-Types.Add("ammo", {
-    file = true,
-    name = "Ammo Crate", model = "models/Items/ammocrate_smg1.mdl", cells = 12, categories = { "ammo" },
-    description = "Only ammunition goes in.",
-    sounds = { open = "items/ammocrate_open.wav", close = "items/ammocrate_close.wav" },
-    sequences = { open = "Open", close = "Close" },
+Types.Add("box", { file = true,
+    name = "Cardboard Box", model = "models/props_junk/cardboard_box004a.mdl", cells = 4,
+    description = "A small box. Small enough to be carried, with what is in it.", sounds = CARDBOARD,
+})
+
+Types.Add("bigbox", { file = true,
+    name = "Large Cardboard Box", model = "models/props_junk/cardboard_box001a.mdl", cells = 8,
+    description = "A large cardboard box.", sounds = CARDBOARD,
+})
+
+Types.Add("plastic", { file = true,
+    name = "Plastic Crate", model = "models/props_junk/plasticcrate01a.mdl", cells = 6,
+    description = "An open plastic crate.", sounds = PLASTIC,
+})
+
+Types.Add("wardrobe", { file = true,
+    name = "Wardrobe", model = "models/props_wasteland/controlroom_storagecloset001a.mdl", cells = 30,
+    description = "A tall metal wardrobe.", sounds = LOCKER,
+})
+
+Types.Add("dresser", { file = true,
+    name = "Dresser", model = "models/props_c17/furnituredresser001a.mdl", cells = 16,
+    description = "A chest of drawers.", sounds = DRAWER,
+})
+
+Types.Add("cabinet", { file = true,
+    name = "Filing Cabinet", model = "models/props_wasteland/controlroom_filecabinet002a.mdl", cells = 12,
+    description = "A metal filing cabinet.", sounds = METAL_DOOR,
+})
+
+Types.Add("lockers", { file = true,
+    name = "Personal Lockers", model = "models/props_c17/lockers001a.mdl", cells = 24,
+    description = "Only the owner can open these.", sounds = LOCKER,
+    CanOpen = ownerOnly, denySound = "doors/default_locked.wav",
+})
+
+Types.Add("fridge", { file = true,
+    name = "Fridge", model = "models/props_c17/furniturefridge001a.mdl", cells = 12, categories = { "consumables" },
+    description = "Food and drinks only.", sounds = HEAVY_DOOR,
+})
+
+Types.Add("weapons", { file = true,
+    name = "Weapon Crate", model = "models/items/ammocrate_rockets.mdl", cells = 12, categories = { "weapons" },
+    description = "Weapons only.", sounds = AMMO_CRATE, sequences = CRATE_ANIM,
+})
+
+Types.Add("ammo", { file = true,
+    name = "Ammo Crate", model = "models/items/ammocrate_smg1.mdl", cells = 12, categories = { "ammo" },
+    description = "Ammunition only.", sounds = AMMO_CRATE, sequences = CRATE_ANIM,
+})
+
+Types.Add("supply", { file = true,
+    name = "Supply Crate", model = "models/items/ammocrate_grenade.mdl", cells = 18,
+    description = "A military crate for anything.", sounds = AMMO_CRATE, sequences = CRATE_ANIM,
 })
 
 local ARMORY_WEAPONS = { "weapon_crowbar", "weapon_pistol", "weapon_357", "weapon_smg1", "weapon_ar2", "weapon_shotgun", "weapon_stunstick" }
 local ARMORY_AMMO = { { "Pistol", 64 }, { "357", 32 }, { "SMG1", 64 }, { "AR2", 64 }, { "Buckshot", 32 } }
 
-Types.Add("armory", {
-    file = true,
-    name = "Armory", model = "models/Items/ammocrate_ar2.mdl", fallback = "models/Items/ammocrate_smg1.mdl", cells = 12, admin = true,
+Types.Add("armory", { file = true,
+    name = "Armory", model = "models/items/ammocrate_ar2.mdl", cells = 12, admin = true,
     description = "Gear yourself up. Things can be taken, not put back.",
-    noInput = true, refill = true,
-    sounds = { open = "items/ammocrate_open.wav", close = "items/ammocrate_close.wav" },
-    sequences = { open = "Open", close = "Close" },
+    noInput = true, refill = true, sounds = AMMO_CRATE, sequences = CRATE_ANIM,
     fill = function(ent)
         for _, class in ipairs(ARMORY_WEAPONS) do Containers.AddWeapon(ent, class) end
         for _, ammo in ipairs(ARMORY_AMMO) do Containers.AddAmmo(ent, ammo[1], ammo[2]) end
     end,
 })
 
-Types.Add("footlocker", {
-    file = true,
-    name = "Footlocker", model = "models/props/cs_militia/footlocker01_closed.mdl", fallback = "models/props_junk/wood_crate002a.mdl", cells = 24,
-    description = "Only the owner can open this.",
-    sounds = { open = "Doors.FullOpen3", close = "Doors.FullClose3" },
-    CanOpen = ownerOnly, denySound = "Door.Locked2",
+Types.Add("mega", { file = true,
+    name = "Mega Container", model = "models/props_lab/partsbin01.mdl", cells = 60, admin = true,
+    description = "Can store a lot of things.", sounds = HEAVY_DOOR,
 })
 
-Types.Add("dumpster", {
-    file = true,
+Types.Add("dumpster", { file = true,
     name = "Dumpster", model = "models/props_junk/trashdumpster01a.mdl", cells = 12,
-    description = "Trashes what you put in it when it is closed.",
-    sounds = { open = "doors/door_metal_medium_open1.wav", close = "doors/door_metal_medium_close1.wav" },
-    onClose = function(ent, store)
-        if #store.inv.items == 0 then return end
-        store.inv.items = {}
-        store.holder.changed()
-        ent:EmitSound("MetalVehicle.ImpactSoft")
-        sparks(ent)
-    end,
+    description = "Destroys what is put in it when it is closed.", sounds = HEAVY_DOOR, onClose = destroyOnClose,
+})
+
+Types.Add("trashbin", { file = true,
+    name = "Trash Bin", model = "models/props_junk/trashbin01a.mdl", cells = 4,
+    description = "Destroys what is put in it when it is closed.", sounds = PLASTIC, onClose = destroyOnClose,
 })
 
 local LOOT = { { "Pistol", 18 }, { "SMG1", 45 }, { "AR2", 30 }, { "357", 6 }, { "Buckshot", 6 }, { "XBowBolt", 3 }, { "Grenade", 1 } }
 
-Types.Add("loot", {
-    file = true,
-    name = "Random Loot", model = "models/items/item_item_crate.mdl", fallback = "models/props_junk/wood_crate002a.mdl", cells = 6,
-    description = "A cache of random loot. It is gone when it is empty.",
-    consumable = true,
-    sounds = { open = "doors/door_metal_thin_open1.wav", close = "doors/door_metal_thin_close2.wav" },
+Types.Add("loot", { file = true,
+    name = "Random Loot", model = "models/items/item_item_crate.mdl", cells = 6,
+    description = "A cache of random loot. It is gone when it is empty.", consumable = true, sounds = WOOD,
     fill = function(ent)
         for _ = 1, math.random(2, 5) do
             local pick = LOOT[math.random(#LOOT)]
@@ -217,28 +303,14 @@ Types.Add("loot", {
     end,
 })
 
-Types.Add("chest", {
-    file = true,
-    name = "Chest", model = "models/mcmodelpack/entities/chest-new.mdl", fallback = "models/props_junk/wood_crate001a.mdl", cells = 18,
-    description = "A chest with a lid.",
-    sounds = { open = "mcbrew/chestopen.wav", close = "mcbrew/chestclose.wav" },
-    lid = { bone = "lid", angle = -90 },
-    box = { Vector(-15, -15, 0), Vector(15, 15, 32) },
-})
-
-Types.Add("bigchest", {
-    file = true,
-    name = "Big Chest", model = "models/mcmodelpack/entities/bigchest-new.mdl", fallback = "models/props_junk/wood_crate002a.mdl", cells = 36,
-    description = "A big chest with a lid.",
-    sounds = { open = "mcbrew/chestopen.wav", close = "mcbrew/chestclose.wav" },
-    lid = { bone = "lid", angle = -90 },
-    box = { Vector(-15, -33.5, 0), Vector(15, 33.5, 32) },
-})
-
-Types.Add("suitcase", {
-    file = true,
-    name = "Portable Container", model = "models/weapons/w_suitcase_passenger.mdl", fallback = "models/props_junk/wood_crate001a.mdl", cells = 12,
-    description = "A suitcase for your extra things.",
-    sounds = { open = "Player.WeaponSelectionClose", close = "Player.WeaponSelected" },
+Types.Add("suitcase", { file = true,
+    name = "Suitcase", model = "models/weapons/w_suitcase_passenger.mdl", cells = 8,
+    description = "Carried with what is in it.", sounds = { open = "items/ammo_pickup.wav", close = "items/ammo_pickup.wav" },
     collision = COLLISION_GROUP_WEAPON,
+})
+
+-- Not quite a container: one cell, and what is in it stands on top, turning slowly.
+Types.Add("display", { file = true,
+    name = "Display Table", model = "models/props_c17/furnituretable002a.mdl", cells = 1,
+    description = "Shows what is put on it.", sounds = WOOD, display = true,
 })

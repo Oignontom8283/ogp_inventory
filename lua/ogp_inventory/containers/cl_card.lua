@@ -1,7 +1,7 @@
--- The card of a container in the world, as the Supply Storage Mod draws it: looking at one (close enough to open it), a plate at its center says
--- its name, whose it is, how full it is, what it is, and whether it is locked; its outline glows (white when looked at, red when someone else has
--- it open, green when it is yours). What it says is set on the entity by the server (containers/sv_containers.lua, publish). Not shown while the
--- inventory window is open.
+-- The card of a container in the world: looking at one (close enough to open it), the card of the inventory (display/cl_card.lua: a head with
+-- the model and the name, a line, figures, tags, the key at the foot) tells about it, beside it, and follows it on the screen. Its outline glows
+-- (white when looked at, red when someone else has it open, green when it is yours). What it says is set on the entity by the server
+-- (containers/sv_containers.lua, publish). Not shown while the inventory window is open. Without OGP UI, a plain plate is drawn instead.
 
 local Inventory = OGP.Inventory
 Inventory.ContainerCard = Inventory.ContainerCard or {}
@@ -40,6 +40,26 @@ function Card.Spec(ent)
         noInput = ent:GetNW2Bool("OGPInv.NoInput", false),
         consumable = ent:GetNW2Bool("OGPInv.Consumable", false),
         permanent = ent:GetNW2Bool("OGPInv.Permanent", false),
+        showing = ent:GetNW2String("OGPInv.ShowName", ""),
+        model = ent:GetModel(),
+    }
+end
+
+-- What the card of the inventory says about a container (the same card as an item's).
+function Card.CardSpec(ent)
+    local spec = Card.Spec(ent)
+    local stats = { { "Storage", spec.used .. "/" .. spec.cells } }
+    if spec.showing ~= "" then stats[#stats + 1] = { "On display", spec.showing } end
+    local tags = { spec.locked and { "Locked", "danger" } or { "Unlocked", "success" } }
+    if spec.permanent then tags[#tags + 1] = { "Permanent", "accent" } end
+    if spec.noInput then tags[#tags + 1] = { "Take only", "warning" } end
+    if spec.consumable then tags[#tags + 1] = { "Consumable", "warning" } end
+    local key = input and input.LookupBinding and input.LookupBinding("+use") or "E"
+    return {
+        key = table.concat({ ent:EntIndex(), spec.title, tostring(spec.owner), spec.used, spec.cells, tostring(spec.locked), tostring(spec.permanent), spec.showing }, "|"),
+        title = spec.title, subtitle = spec.owner and ("Owner: " .. spec.owner) or "Container", accent = "success", model = spec.model,
+        description = spec.description ~= "" and spec.description or nil, stats = stats, tags = tags,
+        hints = { string.upper(tostring(key or "E")) .. ": open" },
     }
 end
 
@@ -93,8 +113,44 @@ function Card.Draw(spec, x, y)
     return { x = x - 8, y = y - 8, w = 210, h = height + 18 }
 end
 
+-- The card of the inventory, made once (nil without OGP UI).
+local card
+local function theCard()
+    if IsValid(card) then return card end
+    local ui = OGP.UI
+    if not (ui and ui.Components and ui.Create) then return nil end
+    if Inventory.DefineCard and not ui.Components.Exists("InventoryCard") then Inventory.DefineCard(ui) end
+    if not ui.Components.Exists("InventoryCard") then return nil end
+    card = ui.Create("InventoryCard")
+    return card
+end
+
+-- Shows (or hides) the card of the container looked at, beside it. Returns the card when it tells about one.
+function Card.Update()
+    local c = theCard()
+    if not c then return nil end
+    local ent = (not windowOpen()) and Card.Target() or nil
+    if not ent then
+        if c:GetSpec() then c:Hide() end
+        return nil
+    end
+    local screen = ent:WorldSpaceCenter():ToScreen()
+    if not screen or screen.visible == false then
+        if c:GetSpec() then c:Hide() end
+        return nil
+    end
+    local anchor = { x = math.floor(screen.x) + 24, y = math.floor(screen.y) - 60, w = 0, h = 0 }
+    c:Show(vgui.GetWorldPanel(), Card.CardSpec(ent), anchor)
+    c:Place(anchor)
+    c:Tick()
+    return c
+end
+
+hook.Add("Think", "OGPInventory.ContainerCard", function() Card.Update() end)
+
+-- Without OGP UI: a plain plate at the center of the container.
 hook.Add("HUDPaint", "OGPInventory.ContainerCard", function()
-    if windowOpen() then return end
+    if theCard() or windowOpen() then return end
     local ent = Card.Target()
     if not ent then return end
     local screen = ent:WorldSpaceCenter():ToScreen()

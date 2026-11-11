@@ -119,15 +119,21 @@ local function build()
     end
 
     -- The close button: a small dark square with a cross (red when the mouse is on it).
+    -- A plain cross, as on the windows of the system: no button around it; under the mouse the place goes red and the cross white.
     local function paintClose(win, x, y, w, h, hovered, down)
         local P = Skin.Palette
-        local size = math.min(w, h, px(20))
-        local bx, by = x + math.floor((w - size) / 2), y + math.floor((h - size) / 2)
-        Skin.Plate(bx, by, size, size, px(4), hovered and P.danger or P.cellEmpty, P.edge, 1)
-        local c, m = P.text, math.floor(size * 0.3)
+        if hovered then
+            surface.SetDrawColor(down and 148 or 196, down and 32 or 43, down and 22 or 28, 255)
+            surface.DrawRect(x, y, w, h)
+        end
+        local c = hovered and P.text or P.muted
+        local half = math.max(3, math.floor(math.min(w, h) * 0.18))
+        local cx, cy = math.floor(x + w / 2), math.floor(y + h / 2)
         surface.SetDrawColor(c.r, c.g, c.b, 255)
-        surface.DrawLine(bx + m, by + m, bx + size - m, by + size - m)
-        surface.DrawLine(bx + size - m, by + m, bx + m, by + size - m)
+        for o = 0, math.max(0, math.floor(px(1.5)) - 1) do -- a little thicker on a big screen
+            surface.DrawLine(cx - half + o, cy - half, cx + half + o, cy + half)
+            surface.DrawLine(cx + half + o, cy - half, cx - half + o, cy + half)
+        end
     end
 
     local function tabAt(x, y)

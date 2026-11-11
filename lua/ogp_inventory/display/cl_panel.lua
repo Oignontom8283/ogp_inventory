@@ -506,6 +506,7 @@ function Inventory.DefinePanel(ui)
                 if icon.OGPModel ~= model then
                     icon:SetModel(string.lower(model))
                     icon.OGPModel = model
+                    Inventory.EnsureIcon(icon, model)
                 end
                 icon:SetVisible(visible)
             end
@@ -1053,6 +1054,7 @@ function Inventory.DefinePanel(ui)
             if hasModel(e.model) and ghost.icon.OGPModel ~= e.model then
                 ghost.icon:SetModel(string.lower(e.model))
                 ghost.icon.OGPModel = e.model
+                Inventory.EnsureIcon(ghost.icon, e.model)
             end
             ghost.icon:SetVisible(hasModel(e.model))
             ghost:SetVisible(true)

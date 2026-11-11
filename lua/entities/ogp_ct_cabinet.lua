@@ -4,7 +4,7 @@ AddCSLuaFile()
 
 local Types = OGP and OGP.Inventory and OGP.Inventory.Containers and OGP.Inventory.Containers.Types
 if Types then
-    Types.Entity(ENT, "bigchest")
+    Types.Entity(ENT, "cabinet")
 else -- OGP Core or OGP Inventory did not load: the entity is not offered
     ENT.Type, ENT.Base, ENT.Spawnable = "anim", "base_anim", false
 end

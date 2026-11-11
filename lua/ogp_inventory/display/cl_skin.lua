@@ -89,3 +89,23 @@ end
 
 -- A color at an alpha.
 function Skin.Alpha(color, alpha) return Color(color.r, color.g, color.b, alpha) end
+
+-- The icon of a model (what ModelImage shows) is an image the game makes once on each computer (materials/spawnicons/...). One that was never
+-- made would leave the cell empty: it is asked for, and the icons of that model are shown again when the game has made it.
+local asked, icons = {}, setmetatable({}, { __mode = "k" })
+function Inventory.EnsureIcon(icon, model)
+    if type(model) ~= "string" or model == "" then return end
+    icons[icon] = string.lower(model)
+    if asked[string.lower(model)] then return end
+    asked[string.lower(model)] = true
+    local path = "spawnicons/" .. string.gsub(string.lower(model), "%.mdl$", "") .. ".png"
+    local material = Material and Material(path)
+    if (not material or (material.IsError and material:IsError())) and icon.RebuildSpawnIcon then icon:RebuildSpawnIcon() end
+end
+
+hook.Add("SpawniconGenerated", "OGPInventory.Icons", function(model)
+    model = string.lower(tostring(model or ""))
+    for icon, wanted in pairs(icons) do
+        if IsValid(icon) and wanted == model then icon:SetModel(icon.OGPModel and string.lower(icon.OGPModel) or model) end
+    end
+end)

@@ -3,8 +3,10 @@ return function(T, Mock, root, coreRoot)
     local setup, prop = setupFor(Mock, root, coreRoot)
 
     local CLASSES = {
-        "ogp_ct_basic", "ogp_ct_mega", "ogp_ct_ammo", "ogp_ct_armory", "ogp_ct_footlocker", "ogp_ct_dumpster", "ogp_ct_loot", "ogp_ct_chest",
-        "ogp_ct_bigchest", "ogp_ct_suitcase", "weapon_crowbar", "weapon_357", "weapon_ar2", "weapon_shotgun", "weapon_stunstick",
+        "ogp_ct_basic", "ogp_ct_double", "ogp_ct_box", "ogp_ct_bigbox", "ogp_ct_plastic", "ogp_ct_wardrobe", "ogp_ct_dresser", "ogp_ct_cabinet",
+        "ogp_ct_lockers", "ogp_ct_fridge", "ogp_ct_weapons", "ogp_ct_ammo", "ogp_ct_supply", "ogp_ct_armory", "ogp_ct_mega", "ogp_ct_dumpster",
+        "ogp_ct_trashbin", "ogp_ct_loot", "ogp_ct_suitcase", "ogp_ct_display", "ogp_ct_lidtest",
+        "weapon_crowbar", "weapon_357", "weapon_ar2", "weapon_shotgun", "weapon_stunstick",
     }
 
     -- a player and a container of that type near them
@@ -45,19 +47,24 @@ return function(T, Mock, root, coreRoot)
         local found = Inv.Containers.Find(ent)
         T.truthy(found, "the entity is a container")
         T.eq(Inv.Containers.Get(ent).cellCount, 12)
-        T.eq(Inv.Containers.Get(ent).name, "Basic Container")
-        T.eq(ent:GetNW2String("OGPInv.Desc"), "A common supply container, nothing else.")
+        T.eq(Inv.Containers.Get(ent).name, "Crate")
+        T.eq(ent:GetNW2String("OGPInv.Desc"), "A wooden crate for anything.")
+        T.truthy(#Types.order >= 20, "the list asked for: crates, boxes, furniture, crates of weapons and ammunition, a display")
+        for _, id in ipairs(Types.order) do
+            T.falsy(string.find(Types.Get(id).model, "mcmodelpack", 1, true), id .. ": a model of the game itself")
+            for _, sound in pairs(Types.Get(id).sounds or {}) do T.falsy(string.find(sound, "mcbrew", 1, true), id .. ": a sound of the game itself") end
+        end
     end)
 
     T.test("opening makes the sound of the container, closing the other, and only when the first one opens and the last one leaves", function()
         local world, server, _, ply, Inv, ent = with("basic")
         Inv.Containers.Open(ply, ent)
-        T.eq(table.concat(ent.sounds, "|"), "doors/door_metal_thin_open1.wav")
+        T.eq(table.concat(ent.sounds, "|"), "physics/wood/wood_box_impact_soft1.wav")
         Inv.Containers.Open(ply, ent) -- the same player again: nothing more
         T.eq(#ent.sounds, 1)
         T.eq(ent:GetNW2Entity("OGPInv.User"), ply, "who has it open is told")
         Inv.Containers.Close(ply)
-        T.eq(ent.sounds[2], "doors/door_metal_thin_close2.wav")
+        T.eq(ent.sounds[2], "physics/wood/wood_box_impact_soft3.wav")
         T.eq(#ent.sounds, 2)
     end)
 
@@ -70,7 +77,18 @@ return function(T, Mock, root, coreRoot)
     end)
 
     T.test("a lid swings open and shut, a little at each frame", function()
-        local world, server, _, ply, Inv, ent = with("chest", { bones = { lid = 7 } })
+        -- a type of another addon, with a lid
+        local world, server, _, ply, Inv, ent
+        do
+            world, server, _, ply, Inv = setup({ ui = true })
+            Inv.Containers.Types.Add("lidtest", { name = "Lid", model = "models/x.mdl", cells = 4, description = "x", lid = { bone = "lid", angle = -90 } })
+            world.validClasses.ogp_ct_lidtest = true
+            ent = server.env.ents.Create("ogp_ct_lidtest")
+            ent:SetModel("models/x.mdl")
+            ent:SetPos(server.env.Vector(60, 0, 0))
+            ent:Spawn()
+            ent.bones = { lid = 7 }
+        end
         Inv.Containers.Open(ply, ent)
         server.env.hook.Run("Think")
         local first = ent.boneAngles[7].r
@@ -146,15 +164,15 @@ return function(T, Mock, root, coreRoot)
         T.falsy(ent:IsValid(), "gone")
     end)
 
-    T.test("a footlocker is opened by its owner, not by another player; the refusal makes a sound", function()
-        local world, server, _, ply, Inv, ent = with("footlocker")
+    T.test("personal lockers are opened by their owner, not by another player; the refusal makes a sound", function()
+        local world, server, _, ply, Inv, ent = with("lockers")
         local other = { IsValid = function() return true end, IsAdmin = function() return false end }
         ent.CPPIGetOwner = function() return other end
         local ok, why = Inv.Containers.Open(ply, ent)
         T.falsy(ok)
         T.eq(why, "that is not yours")
         server.env.hook.Run("PlayerUse", ply, ent)
-        T.eq(ent.sounds[#ent.sounds], "Door.Locked2")
+        T.eq(ent.sounds[#ent.sounds], "doors/default_locked.wav")
         ent.CPPIGetOwner = function() return ply end
         world.time = world.time + 1
         T.truthy(Inv.Containers.Open(ply, ent), "the owner opens it")
@@ -198,5 +216,19 @@ return function(T, Mock, root, coreRoot)
         T.eq(why, "that stays where it is")
         ent.OGPOwnerKind = nil
         T.truthy(Inv.Take(ply, ent), "no limit, nobody's: it goes in")
+    end)
+
+    T.test("a display table holds one thing and tells everyone what it shows", function()
+        local world, server, client, ply, Inv, ent = with("display")
+        local store = Inv.Containers.Get(ent)
+        T.eq(store.cellCount, 1)
+        T.eq(ent:GetNW2String("OGPInv.Show"), "", "nothing on it")
+        Inv.AddTo(store.holder, Inv.NewItem(Inv.GetHandler("ogp_inventory.prop"), "vase", {}, { model = "models/vase.mdl", count = 1, weight = 1 }))
+        T.eq(ent:GetNW2String("OGPInv.Show"), "models/vase.mdl")
+        T.eq(ent:GetNW2String("OGPInv.ShowName"), "vase")
+        local spec = client.env.OGP.Inventory.ContainerCard.CardSpec(ent)
+        local said = false
+        for _, stat in ipairs(spec.stats) do if stat[1] == "On display" and stat[2] == "vase" then said = true end end
+        T.truthy(said, "its card says what is on it")
     end)
 end

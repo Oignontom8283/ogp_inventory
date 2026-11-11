@@ -177,6 +177,11 @@ local function publish(ent)
     ent:SetNW2Bool("OGPInv.NoInput", store.def.noInput == true)
     ent:SetNW2Bool("OGPInv.Consumable", store.def.consumable == true)
     ent:SetNW2Bool("OGPInv.Permanent", ent.OGPPermanent == true)
+    if store.def.display then
+        local shown = store.inv.items[1]
+        ent:SetNW2String("OGPInv.Show", shown and type(shown.model) == "string" and shown.model or "")
+        ent:SetNW2String("OGPInv.ShowName", shown and tostring(shown.name or "") or "")
+    end
     if ent.SetNW2Entity then
         local user
         for viewer in pairs(viewers[ent] or {}) do
