@@ -283,10 +283,22 @@ return function(T, Mock, root, coreRoot)
         world.time = world.time + 1
         Card.Update()
         T.truthy(card:IsVisible(), "it shows after a moment")
-        local x1 = card:GetPos()
-        chest:SetPos(server.env.Vector(60, -40, 0)) -- the container moves on the screen: the card follows
-        Card.Update()
-        T.truthy(card:GetPos() ~= x1, "it follows")
+        -- it stands in the world, beside the container, upright and turned to the player, and a pixel of it is about a pixel of the screen
+        local pos, ang, scale = Card.Placement(chest, card:GetTall())
+        T.truthy(pos.y ~= chest:WorldSpaceCenter().y or pos.x ~= chest:WorldSpaceCenter().x, "beside the container, not in it")
+        T.eq(ang.r, 90, "upright")
+        T.truthy(scale > 0.05 and scale < 0.5, "as big as a card on the screen")
+        local drawn
+        local start = client.env.cam.Start3D2D
+        client.env.cam.Start3D2D = function(...) drawn = { ... } return start(...) end
+        client.env.hook.Run("PostDrawOpaqueRenderables", false, false)
+        T.truthy(drawn, "drawn with the opaque things of the world")
+        drawn = nil
+        client.env.hook.Run("PostDrawOpaqueRenderables", true, false)
+        T.falsy(drawn, "not while the game draws depth only")
+        chest:SetPos(server.env.Vector(60, -40, 0))
+        local pos2 = Card.Placement(chest, card:GetTall())
+        T.truthy(pos2.y ~= pos.y, "it follows the container")
         Inv.Containers.SetLocked(chest, true, ply)
         T.contains(shown(), "Locked")
         T.falsy(shown():find("Unlocked", 1, true))

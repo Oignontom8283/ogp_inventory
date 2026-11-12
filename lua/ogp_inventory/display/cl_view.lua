@@ -118,13 +118,23 @@ local function build()
         Skin.Plate(0, 0, w, h, px(10), Skin.Palette.win, Skin.Palette.edge, 2)
     end
 
-    -- The close button: a small dark square with a cross (red when the mouse is on it).
     -- A plain cross, as on the windows of the system: no button around it; under the mouse the place goes red and the cross white.
     local function paintClose(win, x, y, w, h, hovered, down)
         local P = Skin.Palette
         if hovered then
+            -- inside the 2 px frame, row by row, and along the curve of the corner of the window when it comes near it (the bar under it is
+            -- drawn so): a plain rectangle would be drawn over the frame and over the curve
+            local radius, right = px(9), win:GetWide() - 2
             surface.SetDrawColor(down and 148 or 196, down and 32 or 43, down and 22 or 28, 255)
-            surface.DrawRect(x, y, w, h)
+            for row = math.max(y, 2), y + h - 1 do
+                local limit = right
+                if row - 2 < radius then
+                    local dy = radius - (row - 2) - 0.5
+                    limit = right - math.ceil(radius - math.sqrt(math.max(0, radius * radius - dy * dy)) - 0.01)
+                end
+                local to = math.min(x + w, limit)
+                if to > x then surface.DrawRect(x, row, to - x, 1) end
+            end
         end
         local c = hovered and P.text or P.muted
         local half = math.max(3, math.floor(math.min(w, h) * 0.18))

@@ -87,6 +87,20 @@ function Skin.Plate(x, y, w, h, radius, fill, border, bw)
     end
 end
 
+-- A line of color `thick` pixels high along the top of a rounded plate that starts at x, y and is w wide, following its two top corners (of
+-- `radius`). Row by row: a rounded box that is lower than its corners would draw the corners below the line, over what is under it.
+function Skin.Stripe(x, y, w, thick, radius, color)
+    surface.SetDrawColor(color.r, color.g, color.b, color.a or 255)
+    for row = 0, thick - 1 do
+        local inset = 0
+        if radius > 0 and row < radius then
+            local dy = radius - row - 0.5
+            inset = math.ceil(radius - math.sqrt(math.max(0, radius * radius - dy * dy)) - 0.01)
+        end
+        if w - 2 * inset > 0 then surface.DrawRect(x + inset, y + row, w - 2 * inset, 1) end
+    end
+end
+
 -- A color at an alpha.
 function Skin.Alpha(color, alpha) return Color(color.r, color.g, color.b, alpha) end
 

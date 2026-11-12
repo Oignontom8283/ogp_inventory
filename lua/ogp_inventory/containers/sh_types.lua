@@ -98,39 +98,22 @@ function Types.Entity(ENT, id)
     function ENT:OnDuplicated()
         if SERVER and Containers.ForgetCopy then Containers.ForgetCopy(self) end
     end
-    if def.display and CLIENT then
-        -- what is on display stands on top, turning slowly, never bigger than about a crate
+    if def.show and CLIENT then
+        -- what is in it is seen on it or in it (containers/cl_show.lua)
         function ENT:Draw()
             self:DrawModel()
-            local model = self:GetNW2String("OGPInv.Show", "")
-            local shown = self.OGPShown
-            if model == "" then
-                if IsValid(shown) then shown:Remove() end
-                return
-            end
-            if not IsValid(shown) or shown.OGPModel ~= model then
-                if IsValid(shown) then shown:Remove() end
-                shown = ClientsideModel(model, RENDERGROUP_OPAQUE)
-                if not IsValid(shown) then return end
-                shown:SetNoDraw(true)
-                shown.OGPModel = model
-                local size = shown:OBBMaxs() - shown:OBBMins()
-                local biggest = math.max(size.x, size.y, size.z, 1)
-                shown.OGPScale = biggest > 24 and 24 / biggest or 1
-                shown:SetModelScale(shown.OGPScale, 0)
-                self.OGPShown = shown
-            end
-            local center, top = self:OBBCenter(), self:OBBMaxs().z
-            local ang = self:GetAngles()
-            ang:RotateAroundAxis(ang:Up(), (CurTime() * 30) % 360)
-            local lift = -shown:OBBMins().z * shown.OGPScale + 0.5
-            shown:SetPos(self:LocalToWorld(Vector(center.x, center.y, top)) + self:GetUp() * lift)
-            shown:SetAngles(ang)
-            shown:SetupBones()
-            shown:DrawModel()
+            local Show = Containers.Show
+            if Show then Show.Draw(self, def) end
         end
         function ENT:OnRemove()
-            if IsValid(self.OGPShown) then self.OGPShown:Remove() end
+            local Show = Containers.Show
+            if Show then Show.Clear(self) end
+        end
+    end
+    if def.catch and SERVER then
+        -- what falls on it or in it goes in
+        function ENT:PhysicsCollide(data)
+            if Containers.Falls and data then Containers.Falls(self, data.HitEntity) end
         end
     end
     ENT.SpawnFunction = spawnFunction(def)
@@ -153,7 +136,7 @@ function Types.Add(id, def)
             match = function(ent) return ent:GetClass() == def.class end,
             cells = def.cells, name = def.name, description = def.description, categories = def.categories,
             sounds = def.sounds, sequences = def.sequences, lid = def.lid, noInput = def.noInput, consumable = def.consumable,
-            fill = def.fill, refill = def.refill, onClose = def.onClose, CanOpen = def.CanOpen, denySound = def.denySound, display = def.display,
+            fill = def.fill, refill = def.refill, onClose = def.onClose, CanOpen = def.CanOpen, denySound = def.denySound, catch = def.catch, show = def.show,
         })
     end
 end
@@ -199,26 +182,31 @@ local CRATE_ANIM = { open = "Open", close = "Close" }
 Types.Add("basic", { file = true,
     name = "Crate", model = "models/props_junk/wood_crate001a.mdl", cells = 12,
     description = "A wooden crate for anything.", sounds = WOOD,
+    catch = true, show = "heap", showDepth = 0.12,
 })
 
 Types.Add("double", { file = true,
     name = "Double Crate", model = "models/props_junk/wood_crate002a.mdl", cells = 24,
     description = "A long wooden crate, twice the room.", sounds = WOOD,
+    catch = true, show = "heap", showDepth = 0.12,
 })
 
 Types.Add("box", { file = true,
     name = "Cardboard Box", model = "models/props_junk/cardboard_box004a.mdl", cells = 4,
     description = "A small box. Small enough to be carried, with what is in it.", sounds = CARDBOARD,
+    catch = true, show = "heap", showDepth = 0.2,
 })
 
 Types.Add("bigbox", { file = true,
     name = "Large Cardboard Box", model = "models/props_junk/cardboard_box001a.mdl", cells = 8,
     description = "A large cardboard box.", sounds = CARDBOARD,
+    catch = true, show = "heap", showDepth = 0.2,
 })
 
 Types.Add("plastic", { file = true,
     name = "Plastic Crate", model = "models/props_junk/plasticcrate01a.mdl", cells = 6,
     description = "An open plastic crate.", sounds = PLASTIC,
+    catch = true, show = "heap", showDepth = 0.5,
 })
 
 Types.Add("wardrobe", { file = true,
@@ -250,16 +238,19 @@ Types.Add("fridge", { file = true,
 Types.Add("weapons", { file = true,
     name = "Weapon Crate", model = "models/items/ammocrate_rockets.mdl", cells = 12, categories = { "weapons" },
     description = "Weapons only.", sounds = AMMO_CRATE, sequences = CRATE_ANIM,
+    catch = true,
 })
 
 Types.Add("ammo", { file = true,
     name = "Ammo Crate", model = "models/items/ammocrate_smg1.mdl", cells = 12, categories = { "ammo" },
     description = "Ammunition only.", sounds = AMMO_CRATE, sequences = CRATE_ANIM,
+    catch = true,
 })
 
 Types.Add("supply", { file = true,
     name = "Supply Crate", model = "models/items/ammocrate_grenade.mdl", cells = 18,
     description = "A military crate for anything.", sounds = AMMO_CRATE, sequences = CRATE_ANIM,
+    catch = true,
 })
 
 local ARMORY_WEAPONS = { "weapon_crowbar", "weapon_pistol", "weapon_357", "weapon_smg1", "weapon_ar2", "weapon_shotgun", "weapon_stunstick" }
@@ -293,8 +284,8 @@ Types.Add("trashbin", { file = true,
 local LOOT = { { "Pistol", 18 }, { "SMG1", 45 }, { "AR2", 30 }, { "357", 6 }, { "Buckshot", 6 }, { "XBowBolt", 3 }, { "Grenade", 1 } }
 
 Types.Add("loot", { file = true,
-    name = "Random Loot", model = "models/items/item_item_crate.mdl", cells = 6,
-    description = "A cache of random loot. It is gone when it is empty.", consumable = true, sounds = WOOD,
+    name = "Random Loot", model = "models/items/ammocrate_pistol.mdl", cells = 6,
+    description = "A cache of random loot. It is gone when it is empty.", consumable = true, sounds = AMMO_CRATE, sequences = CRATE_ANIM,
     fill = function(ent)
         for _ = 1, math.random(2, 5) do
             local pick = LOOT[math.random(#LOOT)]
@@ -309,8 +300,14 @@ Types.Add("suitcase", { file = true,
     collision = COLLISION_GROUP_WEAPON,
 })
 
--- Not quite a container: one cell, and what is in it stands on top, turning slowly.
+-- The bin of a town: what falls in it (or on it) goes in; nothing of it is shown.
+Types.Add("citybin", { file = true,
+    name = "City Trash Can", model = "models/props_trainstation/trashcan_indoor001a.mdl", cells = 6,
+    description = "A public bin. What falls in it goes in.", sounds = METAL_DOOR, catch = true,
+})
+
+-- Not quite a container: it holds a few things, and they are seen on it, arranged as on a table.
 Types.Add("display", { file = true,
-    name = "Display Table", model = "models/props_c17/furnituretable002a.mdl", cells = 1,
-    description = "Shows what is put on it.", sounds = WOOD, display = true,
+    name = "Display Table", model = "models/props_c17/furnituretable002a.mdl", cells = 8,
+    description = "Shows what is put on it, arranged on top.", sounds = WOOD, catch = true, show = "table",
 })

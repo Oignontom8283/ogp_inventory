@@ -193,7 +193,7 @@ function Inventory.DefineCard(ui)
             local accent = P[spec.accent or "accent"] or P.accent
             -- the plate, the head, the line of color along the top
             Skin.Plate(0, 0, w, h, px(8), P.panel, P.edge, 2)
-            draw.RoundedBoxEx(px(6), 2, 2, w - 4, px(3), accent, true, true, false, false)
+            Skin.Stripe(2, 2, w - 4, px(3), px(6), accent)
             surface.SetDrawColor(P.line.r, P.line.g, P.line.b, 255)
             surface.DrawRect(2, L.head - 1, w - 4, 1)
             Skin.Plate(px(10), px(12), px(40), px(40), px(5), P.iconHollow, P.edge, 1)

@@ -17,6 +17,8 @@
 --       consumable = true,                                           -- optional: it goes when it is empty
 --       fill = function(ent, store) ... end, refill = true,          -- optional: what it holds when it appears (and again at each opening)
 --       onClose = function(ent, store) ... end, denySound = "...",   -- optional
+--       catch = true,                                                -- optional: what falls on it or in it (a prop of the right size, a weapon dropped) goes in
+--       show = "table" | "heap",                                     -- optional: what is in it is seen on it (arranged on top) or in it (in a heap)
 --   OGP.Inventory.Containers.Make(ent, { cells = 10, name = "Safe", key = "bank_safe_1" })   -- or make one entity a chest by hand
 --   OGP.Inventory.Containers.Open(ply, ent)  .Close(ply)  .Get(ent)  .Items(ent)  .Find(ent)  .SetLocked(ent, true, owner)
 --
@@ -29,6 +31,8 @@ local Inventory = OGP.Inventory
 local Config, Limits = Inventory.Config, Inventory.Limits
 Inventory.Containers = Inventory.Containers or {}
 local Containers = Inventory.Containers
+
+Containers.MAX_SHOWN = 12 -- how many things are drawn on a container that shows what it holds
 
 local FORMAT = 1
 local FILE = "ogp_inventory/containers.json"
@@ -177,10 +181,17 @@ local function publish(ent)
     ent:SetNW2Bool("OGPInv.NoInput", store.def.noInput == true)
     ent:SetNW2Bool("OGPInv.Consumable", store.def.consumable == true)
     ent:SetNW2Bool("OGPInv.Permanent", ent.OGPPermanent == true)
-    if store.def.display then
-        local shown = store.inv.items[1]
-        ent:SetNW2String("OGPInv.Show", shown and type(shown.model) == "string" and shown.model or "")
-        ent:SetNW2String("OGPInv.ShowName", shown and tostring(shown.name or "") or "")
+    if store.def.show then
+        -- the models of what is in it, in the order of its cells, for the clients to draw (client side: containers/cl_show.lua)
+        local items = {}
+        for _, item in ipairs(store.inv.items) do items[#items + 1] = item end
+        table.sort(items, function(a, b) return (a.slot or 0) < (b.slot or 0) end)
+        local models = {}
+        for _, item in ipairs(items) do
+            if #models >= Containers.MAX_SHOWN then break end
+            if type(item.model) == "string" and item.model ~= "" and not string.find(item.model, "|", 1, true) then models[#models + 1] = item.model end
+        end
+        ent:SetNW2String("OGPInv.Shown", table.concat(models, "|"))
     end
     if ent.SetNW2Entity then
         local user
@@ -357,6 +368,77 @@ hook.Add("Think", "OGPInventory.ContainerLids", function()
         end
     end
 end)
+
+-- What falls in ------------------------------------------------------------------------------------------------------------------------------
+
+-- Is the middle of `thing` over the opening of the container: within its footprint and above its base?
+local function overOpening(ent, thing)
+    local at = ent:WorldToLocal(thing:WorldSpaceCenter())
+    local mins, maxs = ent:OBBMins(), ent:OBBMaxs()
+    return at.x >= mins.x - 2 and at.x <= maxs.x + 2 and at.y >= mins.y - 2 and at.y <= maxs.y + 2 and at.z >= mins.z
+end
+
+-- Why a container does not take `thing` (a prop, a weapon on the floor...) that has fallen on it or in it, or nil, and the handler that
+-- stores it. The rules of a player picking it up (its size, not frozen, not held, not part of a contraption...) and the rules of the
+-- container (what it takes, whether it is locked); a prop of another player is not taken by a container that belongs to a player.
+-- `placed`: it was seen over the opening already (at the moment it hit the container: a moment later it may have bounced off).
+function Containers.WhyNotCatch(ent, thing, placed)
+    local def = Containers.Find(ent)
+    if not def or not def.catch then return "that does not catch things" end
+    if def.noInput then return "nothing can be put in there" end
+    if ent.OGPContainerLocked then return "that is locked" end
+    if not IsValid(thing) or thing == ent then return "nothing there" end
+    if Containers.Find(thing) then return "a container does not go in a container" end
+    if thing.IsPlayerHolding and thing:IsPlayerHolding() then return "someone is holding that" end
+    local why = Inventory.WhyNotStorable(thing)
+    if why then return why end
+    if not placed and not overOpening(ent, thing) then return "it is not over the opening" end
+    if Config.require_owner and thing.CPPIGetOwner and ent.CPPIGetOwner then
+        local theirs, mine = thing:CPPIGetOwner(), ent:CPPIGetOwner()
+        if IsValid(theirs) and IsValid(mine) and theirs ~= mine then return "that is not yours" end
+    end
+    local handler = Inventory.FindHandler(thing)
+    if not handler then return "that cannot be picked up" end
+    local store = Containers.Get(ent)
+    if store and store.allowed and not store.allowed[handler.category] then return "that cannot go in there" end
+    local allowed, reason = hook.Run("OGPInventory.CanCatch", ent, thing)
+    if allowed == false then return reason or "that cannot go in there" end
+    return nil, handler
+end
+
+-- A container takes `thing` in (it is removed from the world). Returns the item, or false and why.
+function Containers.Catch(ent, thing, placed)
+    local why, handler = Containers.WhyNotCatch(ent, thing, placed)
+    if why then return false, why end
+    local store = Containers.Get(ent)
+    if not store then return false, "that is not a chest" end
+    local data, info = handler.Store(thing)
+    if not data then return false, type(info) == "string" and info or "that cannot be picked up" end
+    info = info or {}
+    local item = Inventory.NewItem(handler, info.class or thing:GetClass(), data, info)
+    local ok, reason = Inventory.AddTo(store.holder, item)
+    if not ok then return false, reason end
+    thing:Remove()
+    local sounds = store.def.sounds
+    if type(sounds) == "table" and sounds.close and ent.EmitSound then ent:EmitSound(sounds.close) end
+    hook.Run("OGPInventory.Caught", ent, item)
+    return true, item
+end
+
+local falling = setmetatable({}, { __mode = "k" })
+
+-- Called when something hits a container that catches (its entity's PhysicsCollide): if it lies over the opening it is taken in, a moment
+-- later (nothing is removed while the physics is working).
+function Containers.Falls(ent, thing)
+    if not IsValid(ent) or not IsValid(thing) or falling[thing] then return end
+    local def = Containers.Find(ent)
+    if not def or not def.catch or not thing.WorldSpaceCenter or not overOpening(ent, thing) then return end
+    falling[thing] = true
+    timer.Simple(0, function()
+        falling[thing] = nil
+        if IsValid(ent) and IsValid(thing) then Containers.Catch(ent, thing, true) end
+    end)
+end
 
 -- Opening and closing -----------------------------------------------------------------------------------------------------------------------
 

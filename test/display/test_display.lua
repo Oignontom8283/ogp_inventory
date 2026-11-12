@@ -108,4 +108,45 @@ return function(T, Mock, root, coreRoot)
         client:Press(client.env.KEY_I)
         T.falsy(client.env.OGP.Inventory.Display.IsOpen())
     end)
+
+    T.test("what is drawn along a rounded corner follows the curve: the close button under the mouse and the line along a card", function()
+        local world, _, client = setup({ ui = true })
+        local env = client.env
+        local Skin = env.OGP.Inventory.Skin
+
+        -- the line along the top of a card: three rows, each shorter at the ends where the plate curves, none outside the plate
+        client:ClearDrawn()
+        Skin.Stripe(2, 2, 240, 3, 6, env.Color(93, 159, 212))
+        local rows = {}
+        for _, call in ipairs(client.drawn) do if call[1] == "rect" then rows[#rows + 1] = call end end
+        T.eq(#rows, 3)
+        T.truthy(rows[1][2] > 2, "the first row starts in from the corner")
+        T.truthy(rows[1][2] >= rows[2][2] and rows[2][2] >= rows[3][2], "and each lower row comes out more")
+        for _, call in ipairs(rows) do
+            T.truthy(call[2] >= 2 and call[2] + call[4] <= 242, "never outside the plate")
+            T.eq(call[5], 1)
+        end
+
+        -- the close button under the mouse: red, inside the frame of the window, along the curve of its corner
+        local D = env.OGP.Inventory.Display
+        D.Open()
+        world:Flush()
+        local window = env.OGP.Inventory.Window()
+        local cx, cy, cw, ch = window:_CloseRect()
+        local sx, sy = window:LocalToScreen(cx + cw / 2, cy + ch / 2)
+        client:MoveMouse(sx, sy)
+        client:ClearDrawn()
+        window:Paint(window:GetWide(), window:GetTall())
+        local w = window:GetWide()
+        local seen = 0
+        for _, call in ipairs(client.drawn) do
+            local c = call[6]
+            if call[1] == "rect" and c and c.r == 196 and c.g == 43 and c.b == 28 then
+                seen = seen + 1
+                T.truthy(call[3] >= 2, "not over the frame at the top")
+                T.truthy(call[2] + call[4] <= w - 2, "nor over the frame at the right")
+            end
+        end
+        T.truthy(seen > 0, "red under the mouse")
+    end)
 end

@@ -5,9 +5,11 @@ return function(T, Mock, root, coreRoot)
     local CLASSES = {
         "ogp_ct_basic", "ogp_ct_double", "ogp_ct_box", "ogp_ct_bigbox", "ogp_ct_plastic", "ogp_ct_wardrobe", "ogp_ct_dresser", "ogp_ct_cabinet",
         "ogp_ct_lockers", "ogp_ct_fridge", "ogp_ct_weapons", "ogp_ct_ammo", "ogp_ct_supply", "ogp_ct_armory", "ogp_ct_mega", "ogp_ct_dumpster",
-        "ogp_ct_trashbin", "ogp_ct_loot", "ogp_ct_suitcase", "ogp_ct_display", "ogp_ct_lidtest",
+        "ogp_ct_trashbin", "ogp_ct_citybin", "ogp_ct_loot", "ogp_ct_suitcase", "ogp_ct_display", "ogp_ct_lidtest",
         "weapon_crowbar", "weapon_357", "weapon_ar2", "weapon_shotgun", "weapon_stunstick",
     }
+
+    local envOf = setmetatable({}, { __mode = "k" })
 
     -- a player and a container of that type near them
     local function with(id, opts)
@@ -19,7 +21,16 @@ return function(T, Mock, root, coreRoot)
         ent:Spawn()
         if opts and opts.sequences then ent.sequences = opts.sequences end
         if opts and opts.bones then ent.bones = opts.bones end
+        envOf[ent] = Inv
         return world, server, client, ply, Inv, ent
+    end
+
+    -- something hits a container: what its entity does (the entity file is not loaded in the fake: its table is made the way the game makes it)
+    local function fall(ent, thing)
+        local Inv = envOf[ent]
+        local ENT = Inv.Containers.Types.Entity({}, (string.gsub(ent:GetClass(), "^ogp_ct_", "")))
+        if ENT.PhysicsCollide then ENT.PhysicsCollide(ent, { HitEntity = thing }) end
+        return ENT.PhysicsCollide ~= nil
     end
 
     local function copy(list)
@@ -49,7 +60,7 @@ return function(T, Mock, root, coreRoot)
         T.eq(Inv.Containers.Get(ent).cellCount, 12)
         T.eq(Inv.Containers.Get(ent).name, "Crate")
         T.eq(ent:GetNW2String("OGPInv.Desc"), "A wooden crate for anything.")
-        T.truthy(#Types.order >= 20, "the list asked for: crates, boxes, furniture, crates of weapons and ammunition, a display")
+        T.truthy(#Types.order >= 21, "the list asked for: crates, boxes, furniture, crates of weapons and ammunition, a display")
         for _, id in ipairs(Types.order) do
             T.falsy(string.find(Types.Get(id).model, "mcmodelpack", 1, true), id .. ": a model of the game itself")
             for _, sound in pairs(Types.Get(id).sounds or {}) do T.falsy(string.find(sound, "mcbrew", 1, true), id .. ": a sound of the game itself") end
@@ -218,17 +229,169 @@ return function(T, Mock, root, coreRoot)
         T.truthy(Inv.Take(ply, ent), "no limit, nobody's: it goes in")
     end)
 
-    T.test("a display table holds one thing and tells everyone what it shows", function()
+    T.test("a display table holds several things, and tells everyone which models to draw on it, in the order of its cells", function()
         local world, server, client, ply, Inv, ent = with("display")
         local store = Inv.Containers.Get(ent)
-        T.eq(store.cellCount, 1)
-        T.eq(ent:GetNW2String("OGPInv.Show"), "", "nothing on it")
-        Inv.AddTo(store.holder, Inv.NewItem(Inv.GetHandler("ogp_inventory.prop"), "vase", {}, { model = "models/vase.mdl", count = 1, weight = 1 }))
-        T.eq(ent:GetNW2String("OGPInv.Show"), "models/vase.mdl")
-        T.eq(ent:GetNW2String("OGPInv.ShowName"), "vase")
+        T.eq(store.cellCount, 8)
+        T.eq(ent:GetNW2String("OGPInv.Shown"), "", "nothing on it")
+        local handler = Inv.GetHandler("ogp_inventory.prop")
+        Inv.AddTo(store.holder, Inv.NewItem(handler, "vase", {}, { model = "models/vase.mdl", count = 1, weight = 1 }), 3)
+        Inv.AddTo(store.holder, Inv.NewItem(handler, "lamp", {}, { model = "models/lamp.mdl", count = 1, weight = 1 }), 1)
+        Inv.AddTo(store.holder, Inv.NewItem(handler, "cup", {}, { model = "models/cup.mdl", count = 4, weight = 1 }), 2)
+        T.eq(ent:GetNW2String("OGPInv.Shown"), "models/lamp.mdl|models/cup.mdl|models/vase.mdl", "by cell")
         local spec = client.env.OGP.Inventory.ContainerCard.CardSpec(ent)
-        local said = false
-        for _, stat in ipairs(spec.stats) do if stat[1] == "On display" and stat[2] == "vase" then said = true end end
-        T.truthy(said, "its card says what is on it")
+        T.eq(spec.stats[1][2], "3/8")
+    end)
+
+    T.test("a crate shows what is in it too, a bin of the town shows nothing, and no more than twelve things are sent", function()
+        local _, _, _, _, Inv, crate = with("basic")
+        local _, _, _, _, Inv2, bin = with("citybin")
+        local store = Inv.Containers.Get(crate)
+        local handler = Inv.GetHandler("ogp_inventory.prop")
+        Inv.AddTo(store.holder, Inv.NewItem(handler, "brick", {}, { model = "models/brick.mdl", count = 1, weight = 1 }))
+        T.eq(crate:GetNW2String("OGPInv.Shown"), "models/brick.mdl")
+        Inv2.AddTo(Inv2.Containers.Get(bin).holder, Inv2.NewItem(Inv2.GetHandler("ogp_inventory.prop"), "brick", {}, { model = "models/brick.mdl", count = 1, weight = 1 }))
+        T.eq(bin:GetNW2String("OGPInv.Shown", ""), "", "it shows nothing")
+        T.eq(Inv2.Containers.Types.Get("citybin").show, nil)
+        for i = 1, 20 do Inv.AddTo(store.holder, Inv.NewItem(handler, "thing" .. i, {}, { model = "models/t" .. i .. ".mdl", count = 1, weight = 1 })) end
+        local count = 0
+        for _ in string.gmatch(crate:GetNW2String("OGPInv.Shown"), "[^|]+") do count = count + 1 end
+        T.eq(count, 12)
+    end)
+
+    T.test("where things go: on a table in rows inside its top, in a crate anyhow inside the opening, the same every time", function()
+        local _, _, client = with("display")
+        local Show = client.env.OGP.Inventory.Containers.Show
+        local env = client.env
+        local mins, maxs = env.Vector(-24, -16, 0), env.Vector(24, 16, 30)
+        for count = 1, 12 do
+            local places = Show.Layout("table", count, mins, maxs, nil, 1)
+            T.eq(#places, count)
+            for _, place in ipairs(places) do
+                T.truthy(place.x >= mins.x and place.x <= maxs.x and place.y >= mins.y and place.y <= maxs.y, "inside the top")
+                T.eq(place.z, 30, "on the top")
+                T.truthy(place.fit > 0 and place.fit <= 30)
+            end
+        end
+        local one, many = Show.Layout("table", 1, mins, maxs)[1], Show.Layout("table", 8, mins, maxs)
+        T.truthy(math.abs(one.x) < 1 and math.abs(one.y) < 1, "a single thing in the middle")
+        T.truthy(many[1].fit < one.fit, "smaller when there are many")
+        local seen, n = {}, 0
+        for _, place in ipairs(many) do seen[math.floor(place.x) .. "," .. math.floor(place.y)] = true end
+        for _ in pairs(seen) do n = n + 1 end
+        T.eq(n, 8, "each in a place of its own")
+
+        local heap = Show.Layout("heap", 6, mins, maxs, 0.25, 7)
+        local again = Show.Layout("heap", 6, mins, maxs, 0.25, 7)
+        local other = Show.Layout("heap", 6, mins, maxs, 0.25, 8)
+        local same, different = true, false
+        for i, place in ipairs(heap) do
+            T.truthy(place.x >= mins.x and place.x <= maxs.x and place.y >= mins.y and place.y <= maxs.y, "inside the opening")
+            T.truthy(place.z >= 30 * 0.75 - 0.01 and place.z <= 30 + 5, "just below the top")
+            if place.x ~= again[i].x or place.yaw ~= again[i].yaw then same = false end
+            if place.x ~= other[i].x then different = true end
+        end
+        T.truthy(same, "the same heap every frame")
+        T.truthy(different, "not the same for every crate")
+        T.eq(#Show.Layout("heap", 0, mins, maxs), 0)
+    end)
+
+    -- a prop lying over the opening of `ent`
+    local function over(server, ent, extra)
+        local thing = server.env.ents.Create("prop_physics")
+        thing:SetModel("models/props_c17/oildrum001.mdl")
+        thing:SetPos(ent:GetPos() + server.env.Vector(0, 0, 20))
+        thing:Spawn()
+        for k, v in pairs(extra or {}) do thing[k] = v end
+        return thing
+    end
+
+    T.test("a prop that falls on a crate goes in it, and is gone from the world", function()
+        local world, server, client, ply, Inv, ent = with("basic")
+        local thing = over(server, ent)
+        fall(ent, thing)
+        world:Flush()
+        T.eq(#Inv.Containers.Items(ent), 1, "in the crate")
+        T.eq(Inv.Containers.Items(ent)[1].class, "prop_physics")
+        T.falsy(thing:IsValid(), "gone from the world")
+        T.truthy(ent:GetNW2String("OGPInv.Shown") ~= "", "and shown in it")
+        T.eq(ent.sounds[#ent.sounds], "physics/wood/wood_box_impact_soft3.wav")
+    end)
+
+    T.test("what a container does not take is left alone: beside it, held, frozen, too big, of another player, locked", function()
+        local world, server, client, ply, Inv, ent = with("basic")
+        local function tried(thing)
+            fall(ent, thing)
+            world:Flush()
+            return #Inv.Containers.Items(ent)
+        end
+        local beside = over(server, ent)
+        beside:SetPos(ent:GetPos() + server.env.Vector(80, 0, 20))
+        T.eq(tried(beside), 0, "beside it")
+        local frozen = over(server, ent)
+        frozen:GetPhysicsObject():EnableMotion(false)
+        T.eq(tried(frozen), 0, "frozen")
+        local big = over(server, ent, { maxs = server.env.Vector(40, 40, 60), mins = server.env.Vector(-40, -40, 0) })
+        T.eq(tried(big), 0, "too big")
+        local held = over(server, ent)
+        held.IsPlayerHolding = function() return true end
+        T.eq(tried(held), 0, "held with the physics gun")
+        ent.CPPIGetOwner = function() return ply end
+        local stranger = over(server, ent)
+        local other = server.env.ents.Create("prop_physics") -- anything valid will do for another owner
+        stranger.CPPIGetOwner = function() return other end
+        T.eq(tried(stranger), 0, "a prop of another player in the crate of a player")
+        local mine = over(server, ent)
+        mine.CPPIGetOwner = function() return ply end
+        T.eq(tried(mine), 1, "a prop of the player who owns the crate")
+        Inv.Containers.SetLocked(ent, true, ply)
+        T.eq(tried(over(server, ent)), 1, "locked: nothing more")
+    end)
+
+    T.test("a crate for weapons takes a weapon that falls on it and not a prop; the armory takes nothing; a crate does not take a crate", function()
+        local world, server, _, ply, Inv, ent = with("weapons")
+        fall(ent, over(server, ent))
+        world:Flush()
+        T.eq(#Inv.Containers.Items(ent), 0, "a prop is not a weapon")
+        local gun = server.env.ents.Create("weapon_pistol")
+        gun:Spawn()
+        gun:SetPos(ent:GetPos() + server.env.Vector(0, 0, 20))
+        fall(ent, gun)
+        world:Flush()
+        T.eq(#Inv.Containers.Items(ent), 1, "the weapon is in")
+        T.eq(Inv.Containers.Items(ent)[1].class, "weapon_pistol")
+
+        local _, server2, _, _, Inv2, armory = with("armory")
+        local before = #Inv2.Containers.Items(armory)
+        fall(armory, over(server2, armory))
+        T.eq(#Inv2.Containers.Items(armory), before, "nothing can be put in")
+
+        local _, server3, _, _, Inv3, crate = with("basic")
+        local box = server3.env.ents.Create("ogp_ct_box")
+        box:SetModel("models/x.mdl")
+        box:SetPos(crate:GetPos() + server3.env.Vector(0, 0, 20))
+        box:Spawn()
+        T.falsy((Inv3.Containers.Catch(crate, box)))
+    end)
+
+    T.test("the bin of the town takes what falls in it, and a wardrobe does not", function()
+        local world, server, _, _, Inv, bin = with("citybin")
+        fall(bin, over(server, bin))
+        world:Flush()
+        T.eq(#Inv.Containers.Items(bin), 1)
+        local _, server2, _, _, Inv2, wardrobe = with("wardrobe")
+        T.falsy(fall(wardrobe, over(server2, wardrobe)), "a wardrobe does not catch")
+        T.eq((Inv2.Containers.Catch(wardrobe, over(server2, wardrobe))), false)
+    end)
+
+    T.test("no container uses a model that the prop protection of DarkRP blocks by default", function()
+        local _, _, _, _, Inv = with("basic")
+        local blocked = {
+            ["models/items/item_item_crate.mdl"] = true, ["models/props_junk/trashdumpster02.mdl"] = true,
+            ["models/props_c17/consolebox01a.mdl"] = true, ["models/props_junk/gascan001a.mdl"] = true,
+        }
+        for _, id in ipairs(Inv.Containers.Types.order) do
+            T.falsy(blocked[Inv.Containers.Types.Get(id).model], id .. " has a model that is blocked")
+        end
     end)
 end

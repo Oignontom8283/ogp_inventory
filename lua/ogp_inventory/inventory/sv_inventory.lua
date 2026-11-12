@@ -291,14 +291,12 @@ end
 
 -- Picking up --------------------------------------------------------------------------------------------------------------------------------
 
--- Why an object cannot be picked up by a player, or nil if it can.
-function Inventory.WhyNot(ply, ent)
-    if not IsValid(ply) then return "nobody asks" end
+-- Why an object cannot go in an inventory at all, whoever puts it there (a player, or a container that catches what falls in it), or nil if it can.
+function Inventory.WhyNotStorable(ent)
     if not IsValid(ent) then return "there is nothing there" end
     if Inventory.IsDenied(ent) then return "that cannot be picked up" end
     if ent.CreatedByMap and ent:CreatedByMap() then return "that belongs to the map" end
     if IsValid(ent:GetOwner()) then return "someone is holding that" end
-    if ply:GetPos():Distance(ent:GetPos()) > Config.pickup_distance then return "that is too far" end
 
     local phys = ent.GetPhysicsObject and ent:GetPhysicsObject()
     if phys and IsValid(phys) and phys.IsMotionEnabled and not phys:IsMotionEnabled() then return "that is frozen" end
@@ -311,13 +309,23 @@ function Inventory.WhyNot(ply, ent)
     end
     -- a container that belongs to the world, a job or a rank, or that is permanent, stays where it is
     if ent.OGPPermanent or ent.OGPOwnerKind then return "that stays where it is" end
+    if not Config.allow_constrained and constraint and constraint.HasConstraints and constraint.HasConstraints(ent) then
+        return "that is linked to something"
+    end
+    return nil
+end
+
+-- Why an object cannot be picked up by a player, or nil if it can.
+function Inventory.WhyNot(ply, ent)
+    if not IsValid(ply) then return "nobody asks" end
+    if not IsValid(ent) then return "there is nothing there" end
+    if ply:GetPos():Distance(ent:GetPos()) > Config.pickup_distance then return "that is too far" end
+    local why = Inventory.WhyNotStorable(ent)
+    if why then return why end
 
     if Config.require_owner and ent.CPPIGetOwner then
         local owner = ent:CPPIGetOwner()
         if IsValid(owner) and owner ~= ply then return "that is not yours" end
-    end
-    if not Config.allow_constrained and constraint and constraint.HasConstraints and constraint.HasConstraints(ent) then
-        return "that is linked to something"
     end
     local allowed, reason = hook.Run("OGPInventory.CanTake", ply, ent)
     if allowed == false then return reason or "you cannot pick that up" end
