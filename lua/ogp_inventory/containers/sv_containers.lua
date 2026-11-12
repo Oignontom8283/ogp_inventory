@@ -613,14 +613,16 @@ hook.Add("OnEntityCreated", "OGPInventory.Containers", function(ent)
     end)
 end)
 
-hook.Add("PlayerUse", "OGPInventory.Containers", function(ply, ent)
-    if not Containers.Find(ent) then return end
-    local now = SysTime()
-    if lastUse[ply] and now - lastUse[ply] < 0.5 then return false end -- the game runs this again and again while the key is held
-    lastUse[ply] = now
+-- The use key pressed and let go at once opens a chest (or closes the one it opened); held down, it takes the chest in hand as the game does a
+-- prop (a chest light enough to be carried: the game decides). The game runs PlayerUse again and again while the key is held: the press is
+-- known by its first call, and what it does is decided when the key is let go, or when it has been held long enough.
+Containers.HOLD = 0.4
+local pressing = setmetatable({}, { __mode = "k" }) -- player -> { ent, since, done }
+
+local function toggle(ply, ent)
     if opened[ply] == ent then
         Containers.Close(ply) -- the key that opened it closes it
-        return false
+        return
     end
     local ok, why = Containers.Open(ply, ent)
     if not ok then
@@ -628,7 +630,57 @@ hook.Add("PlayerUse", "OGPInventory.Containers", function(ply, ent)
         local def = Containers.Find(ent)
         if def and type(def.denySound) == "string" then ent:EmitSound(def.denySound) end
     end
-    return false -- a chest is opened, not carried
+end
+
+-- Takes the chest in hand, as the use key does a prop. Returns true when the game took it.
+function Containers.Carry(ply, ent)
+    if opened[ply] == ent then Containers.Close(ply) end
+    if not ply.PickupObject then return false end
+    local phys = ent:GetPhysicsObject()
+    if not IsValid(phys) or (phys.IsMotionEnabled and not phys:IsMotionEnabled()) then return false end
+    if hook.Run("AllowPlayerPickup", ply, ent) == false then return false end
+    ply:PickupObject(ent)
+    return true
+end
+
+-- The use key let go: a short press opens or closes.
+function Containers.UseReleased(ply)
+    local press = pressing[ply]
+    pressing[ply] = nil
+    if not press or press.done or not IsValid(press.ent) then return end
+    local now = SysTime()
+    if lastUse[ply] and now - lastUse[ply] < 0.2 then return end
+    lastUse[ply] = now
+    toggle(ply, press.ent)
+end
+
+hook.Add("PlayerUse", "OGPInventory.Containers", function(ply, ent)
+    if not Containers.Find(ent) then return end
+    if ent.IsPlayerHolding and ent:IsPlayerHolding() then return end -- in hand: the key lets it go, as for a prop
+    local press = pressing[ply]
+    if not press or press.ent ~= ent then
+        pressing[ply] = { ent = ent, since = SysTime() }
+    elseif not press.done and SysTime() - press.since >= Containers.HOLD then
+        press.done = true
+        Containers.Carry(ply, ent)
+    end
+    return false -- what the key does is decided above, not by the game
+end)
+
+hook.Add("KeyRelease", "OGPInventory.Containers", function(ply, key)
+    if key == IN_USE then Containers.UseReleased(ply) end
+end)
+
+-- The key let go without the game saying so (the release lost, the player gone): the press is forgotten, nothing done.
+hook.Add("Think", "OGPInventory.ContainerUse", function()
+    if next(pressing) == nil then return end
+    for ply, press in pairs(pressing) do
+        if not IsValid(ply) or not IsValid(press.ent) then
+            pressing[ply] = nil
+        elseif ply.KeyDown and not ply:KeyDown(IN_USE) and SysTime() - press.since > 1 then
+            pressing[ply] = nil
+        end
+    end
 end)
 
 -- A chest that is too far, or gone, or a player who died, is closed.

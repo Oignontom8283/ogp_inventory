@@ -90,18 +90,63 @@ return function(T, Mock, root, coreRoot)
         world:Flush()
     end)
 
-    T.test("the use key opens a chest (and does not pick the prop up), once even if the game repeats it", function()
+    T.test("the use key pressed and let go opens a chest once, even if the game repeats the use while it is down", function()
         local world, server, _, ply, Inv, chest, C = opened()
-        local result = server.env.hook.Run("PlayerUse", ply, chest)
-        T.eq(result, false, "the prop is not carried")
+        local env = server.env
+        ply.keys = { [env.IN_USE] = true }
+        T.eq(env.hook.Run("PlayerUse", ply, chest), false, "the game does not do its own thing with it")
+        world.time = world.time + 0.05
+        env.hook.Run("PlayerUse", ply, chest) -- again, the key still down
+        T.eq(Inv.Containers.Opened(ply), nil, "not while the key is down")
+        ply.keys = {}
+        env.hook.Run("KeyRelease", ply, env.IN_USE)
         world:Flush()
+        T.eq(Inv.Containers.Opened(ply), chest, "opened when it is let go")
         T.truthy(C.GetState().container)
-        Inv.Containers.Close(ply)
-        world:Flush()
-        local before = #world.queue
-        server.env.hook.Run("PlayerUse", ply, chest)
-        T.eq(#world.queue, before, "the second use, a moment after, is ignored")
-        T.eq(server.env.hook.Run("PlayerUse", ply, prop(server.env)), nil, "another prop is not touched")
+        env.hook.Run("KeyRelease", ply, env.IN_USE)
+        T.eq(Inv.Containers.Opened(ply), chest, "a release with no press does nothing")
+        T.eq(env.hook.Run("PlayerUse", ply, prop(env)), nil, "another prop is not touched")
+    end)
+
+    T.test("the use key held down on a chest takes it in hand as a prop, and does not open it", function()
+        local world, server, _, ply, Inv, chest = opened()
+        local env = server.env
+        ply.keys = { [env.IN_USE] = true }
+        for _ = 1, 10 do
+            env.hook.Run("PlayerUse", ply, chest)
+            world.time = world.time + 0.1
+        end
+        T.eq(ply.carrying, chest, "in hand")
+        ply.keys = {}
+        env.hook.Run("KeyRelease", ply, env.IN_USE)
+        T.eq(Inv.Containers.Opened(ply), nil, "not opened")
+        -- in hand, the key lets it go: the game does that
+        chest.IsPlayerHolding = function() return true end
+        T.eq(env.hook.Run("PlayerUse", ply, chest), nil)
+        chest.IsPlayerHolding = nil
+
+        -- frozen, or refused by the prop protection: nothing taken
+        ply.carrying = nil
+        chest:GetPhysicsObject():EnableMotion(false)
+        T.falsy(Inv.Containers.Carry(ply, chest))
+        chest:GetPhysicsObject():EnableMotion(true)
+        env.hook.Add("AllowPlayerPickup", "test", function() return false end)
+        T.falsy(Inv.Containers.Carry(ply, chest))
+        env.hook.Remove("AllowPlayerPickup", "test")
+        T.truthy(Inv.Containers.Carry(ply, chest))
+
+        -- a press whose release was lost is forgotten: the next press does not take the chest at once
+        ply.carrying = nil
+        ply.keys = { [env.IN_USE] = true }
+        env.hook.Run("PlayerUse", ply, chest)
+        ply.keys = {}
+        world.time = world.time + 2
+        env.hook.Run("Think")
+        ply.keys = { [env.IN_USE] = true }
+        env.hook.Run("PlayerUse", ply, chest)
+        world.time = world.time + 0.1
+        env.hook.Run("PlayerUse", ply, chest)
+        T.eq(ply.carrying, nil, "a new press")
     end)
 
     T.test("the window opens by itself, is wide enough for two grids, and gives its size back when the chest closes; closing the window closes the chest", function()
@@ -283,22 +328,24 @@ return function(T, Mock, root, coreRoot)
         world.time = world.time + 1
         Card.Update()
         T.truthy(card:IsVisible(), "it shows after a moment")
-        -- it stands in the world, beside the container, upright and turned to the player, and a pixel of it is about a pixel of the screen
-        local pos, ang, scale = Card.Placement(chest, card:GetTall())
-        T.truthy(pos.y ~= chest:WorldSpaceCenter().y or pos.x ~= chest:WorldSpaceCenter().x, "beside the container, not in it")
-        T.eq(ang.r, 90, "upright")
-        T.truthy(scale > 0.05 and scale < 0.5, "as big as a card on the screen")
-        local drawn
-        local start = client.env.cam.Start3D2D
-        client.env.cam.Start3D2D = function(...) drawn = { ... } return start(...) end
-        client.env.hook.Run("PostDrawOpaqueRenderables", false, false)
-        T.truthy(drawn, "drawn with the opaque things of the world")
-        drawn = nil
-        client.env.hook.Run("PostDrawOpaqueRenderables", true, false)
-        T.falsy(drawn, "not while the game draws depth only")
-        chest:SetPos(server.env.Vector(60, -40, 0))
-        local pos2 = Card.Placement(chest, card:GetTall())
-        T.truthy(pos2.y ~= pos.y, "it follows the container")
+        local x1 = card:GetPos()
+        chest:SetPos(server.env.Vector(60, -40, 0)) -- the container moves on the screen: the card follows
+        Card.Update()
+        T.truthy(card:GetPos() ~= x1, "it follows")
+        -- the beam of the physics gun out: the card goes, rather than be drawn over it
+        local gun = { IsValid = function() return true end, GetClass = function() return "weapon_physgun" end }
+        local me = client.env.LocalPlayer()
+        local active, keys = me.GetActiveWeapon, me.keys
+        me.GetActiveWeapon = function() return gun end
+        me.keys = { [client.env.IN_ATTACK] = true }
+        Card.Update()
+        T.falsy(card:IsVisible(), "hidden under the beam")
+        me.keys = keys
+        Card.Update()
+        world.time = world.time + 1
+        Card.Update()
+        T.truthy(card:IsVisible(), "back when the beam is gone")
+        me.GetActiveWeapon = active
         Inv.Containers.SetLocked(chest, true, ply)
         T.contains(shown(), "Locked")
         T.falsy(shown():find("Unlocked", 1, true))

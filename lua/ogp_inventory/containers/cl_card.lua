@@ -1,8 +1,7 @@
 -- The card of a container in the world: looking at one (close enough to open it), the card of the inventory (display/cl_card.lua: a head with
--- the model and the name, a line, figures, tags, the key at the foot) tells about it, beside it. The card is drawn in the world, standing next
--- to the container and turned to the player, as big on the screen as it would be on a HUD: before the see-through things of the world, so that
--- the beam of the physics gun and the like are drawn over it where they are in front of it (a panel of the HUD is over everything). Its outline
--- glows (white when looked at, red when someone else has it open, green when it is yours). What it says is set on the entity by the server
+-- the model and the name, a line, figures, tags, the keys at the foot) tells about it, beside it, and follows it on the screen. It is a panel
+-- of the HUD, over everything: it goes while the beam of the physics gun is out, rather than be drawn over it. Its outline glows (white when
+-- looked at, red when someone else has it open, green when it is yours). What it says is set on the entity by the server
 -- (containers/sv_containers.lua, publish). Not shown while the inventory window is open. Without OGP UI, a plain plate is drawn instead.
 
 local Inventory = OGP.Inventory
@@ -75,7 +74,7 @@ function Card.CardSpec(ent)
         key = table.concat({ ent:EntIndex(), spec.title, tostring(spec.owner), spec.used, spec.cells, tostring(spec.locked), tostring(spec.permanent) }, "|"),
         title = spec.title, subtitle = spec.owner and ("Owner: " .. spec.owner) or "Container", accent = "success", model = spec.model,
         description = spec.description ~= "" and spec.description or nil, stats = stats, tags = tags,
-        hints = { string.upper(tostring(key or "E")) .. ": open" },
+        hints = { string.upper(tostring(key or "E")) .. ": open", "Hold " .. string.upper(tostring(key or "E")) .. ": carry" },
     }
 end
 
@@ -129,7 +128,7 @@ function Card.Draw(spec, x, y)
     return { x = x - 8, y = y - 8, w = 210, h = height + 18 }
 end
 
--- The card of the inventory, made once (nil without OGP UI). It is painted by hand, in the world.
+-- The card of the inventory, made once (nil without OGP UI).
 local card
 local function theCard()
     if IsValid(card) then return card end
@@ -138,67 +137,59 @@ local function theCard()
     if Inventory.DefineCard and not ui.Components.Exists("InventoryCard") then Inventory.DefineCard(ui) end
     if not ui.Components.Exists("InventoryCard") then return nil end
     card = ui.Create("InventoryCard")
-    if card.SetDrawOnTop then card:SetDrawOnTop(false) end
-    card:SetPaintedManually(true)
     return card
+end
+
+-- Is the beam of the physics gun out (the player holds the attack of it down)?
+function Card.BeamOut()
+    local ply = LocalPlayer()
+    if not IsValid(ply) or not ply.GetActiveWeapon then return false end
+    local weapon = ply:GetActiveWeapon()
+    if not IsValid(weapon) or weapon:GetClass() ~= "weapon_physgun" then return false end
+    return ply.KeyDown and ply:KeyDown(IN_ATTACK) or false
 end
 
 -- The aim slips off a container for an instant (an edge, a gap, an open lid): the card stays that long rather than going and coming back
 -- (each time it comes back it waits before it shows, and would never show).
 local GRACE = 0.3
-local lastSeen, looked = 0, nil
+local lastSeen, lastAnchor, lastUpdate = 0, nil, 0
 
--- Shows (or hides) the card of the container looked at. Returns the card when it tells about one.
+-- Shows (or hides) the card of the container looked at, beside it. Returns the card when it tells about one. Called while the HUD is drawn:
+-- where a point of the world is on the screen is only right there (in a Think it is the view of whatever was drawn last).
 function Card.Update()
     local c = theCard()
     if not c then return nil end
-    local now = SysTime()
-    local ent = (not windowOpen()) and Card.Target() or nil
+    lastUpdate = SysTime()
+    if windowOpen() or Card.BeamOut() then
+        if c:GetSpec() then c:Hide() end
+        return nil
+    end
+    local ent, now = Card.Target(), SysTime()
     if not ent then
-        if c:GetSpec() and now - lastSeen > GRACE then
-            c:Hide()
-            looked = nil
-        end
+        if c:GetSpec() and now - lastSeen > GRACE then c:Hide() end
         if c:GetSpec() then c:Tick() end
         return nil
     end
-    lastSeen, looked = now, ent
-    c:Show(vgui.GetWorldPanel(), Card.CardSpec(ent), nil)
-    c:SetPos(0, 0)
+    lastSeen = now
+    local screen = ent:WorldSpaceCenter():ToScreen()
+    local anchor = lastAnchor
+    if screen and screen.visible ~= false then anchor = { x = math.floor(screen.x) + 24, y = math.floor(screen.y) - 60, w = 0, h = 0 } end
+    if not anchor then return nil end
+    lastAnchor = anchor
+    c:Show(vgui.GetWorldPanel(), Card.CardSpec(ent), anchor)
+    c:Place(anchor)
     c:Tick()
     return c
 end
 
--- Where the card stands: { position of its top left corner, angles, units a pixel of it is }. Beside the container (on the right of it for the
--- player), as high as the middle of it, upright and turned to the player; a pixel of it is a pixel of the screen (more of them the farther).
-function Card.Placement(ent, tall)
-    local eye, center = EyePos(), ent:WorldSpaceCenter()
-    local ply = LocalPlayer()
-    local fov = IsValid(ply) and ply.GetFOV and ply:GetFOV() or 90
-    local ang = Angle(0, EyeAngles().y - 90, 90)
-    local scale = math.max(0.01, eye:Distance(center) * math.tan(math.rad(fov / 2)) * 1.5 / math.max(1, ScrH()))
-    local pos = center + ang:Forward() * (ent:BoundingRadius() * 0.6 + 4) + Vector(0, 0, tall * scale / 2)
-    return pos, ang, scale
-end
-
--- Draws the card in the world (before the see-through things: see the top of the file).
-function Card.Draw3D()
-    if not (IsValid(card) and card:IsVisible() and card:GetSpec() and IsValid(looked)) then return end
-    local pos, ang, scale = Card.Placement(looked, card:GetTall())
-    cam.Start3D2D(pos, ang, scale)
-    card:PaintManual()
-    cam.End3D2D()
-end
-
-hook.Add("Think", "OGPInventory.ContainerCard", function() Card.Update() end)
-hook.Add("PostDrawOpaqueRenderables", "OGPInventory.ContainerCard", function(depth, skybox)
-    if depth or skybox then return end
-    Card.Draw3D()
+-- The HUD not drawn (a camera, the HUD turned off): the card goes.
+hook.Add("Think", "OGPInventory.ContainerCard", function()
+    if card and IsValid(card) and card:GetSpec() and SysTime() - lastUpdate > 0.2 then card:Hide() end
 end)
 
--- Without OGP UI: a plain plate at the center of the container.
 hook.Add("HUDPaint", "OGPInventory.ContainerCard", function()
-    if theCard() or windowOpen() then return end
+    if Card.Update() or theCard() or windowOpen() or Card.BeamOut() then return end
+    -- without OGP UI: a plain plate at the center of the container
     local ent = Card.Target()
     if not ent then return end
     local screen = ent:WorldSpaceCenter():ToScreen()

@@ -1,5 +1,5 @@
--- The containers that come with the addon: crates, a mega container, an ammunition crate, an armory, a footlocker, a dumpster, a loot cache,
--- chests with a lid. Each is an entity of the spawn menu (category "OGP Inventory", class ogp_ct_<id>) made from one description. The ones of the
+-- The containers that come with the addon: crates, boxes, furniture, crates for weapons and ammunition, an armory, bins, a display table. None
+-- comes with anything in it. Each is an entity of the spawn menu (category "OGP Inventory", class ogp_ct_<id>) made from one description. The ones of the
 -- addon have a file of their own in lua/entities/ (the way the game finds entities for sure); one added by another addon is registered here.
 --
 --   OGP.Inventory.Containers.Types.Add("my_crate", {
@@ -253,22 +253,10 @@ Types.Add("supply", { file = true,
     catch = true,
 })
 
-local ARMORY_WEAPONS = { "weapon_crowbar", "weapon_pistol", "weapon_357", "weapon_smg1", "weapon_ar2", "weapon_shotgun", "weapon_stunstick" }
-local ARMORY_AMMO = { { "Pistol", 64 }, { "357", 32 }, { "SMG1", 64 }, { "AR2", 64 }, { "Buckshot", 32 } }
-
 Types.Add("armory", { file = true,
-    name = "Armory", model = "models/items/ammocrate_ar2.mdl", cells = 12, admin = true,
-    description = "Gear yourself up. Things can be taken, not put back.",
-    noInput = true, refill = true, sounds = AMMO_CRATE, sequences = CRATE_ANIM,
-    fill = function(ent)
-        for _, class in ipairs(ARMORY_WEAPONS) do Containers.AddWeapon(ent, class) end
-        for _, ammo in ipairs(ARMORY_AMMO) do Containers.AddAmmo(ent, ammo[1], ammo[2]) end
-    end,
-})
-
-Types.Add("mega", { file = true,
-    name = "Mega Container", model = "models/props_lab/partsbin01.mdl", cells = 60, admin = true,
-    description = "Can store a lot of things.", sounds = HEAVY_DOOR,
+    name = "Armory", model = "models/items/ammocrate_ar2.mdl", cells = 24, admin = true, categories = { "weapons", "ammo" },
+    description = "Weapons and ammunition, for those the admins trust.", sounds = AMMO_CRATE, sequences = CRATE_ANIM,
+    catch = true,
 })
 
 Types.Add("dumpster", { file = true,
@@ -281,19 +269,6 @@ Types.Add("trashbin", { file = true,
     description = "Destroys what is put in it when it is closed.", sounds = PLASTIC, onClose = destroyOnClose,
 })
 
-local LOOT = { { "Pistol", 18 }, { "SMG1", 45 }, { "AR2", 30 }, { "357", 6 }, { "Buckshot", 6 }, { "XBowBolt", 3 }, { "Grenade", 1 } }
-
-Types.Add("loot", { file = true,
-    name = "Random Loot", model = "models/items/ammocrate_pistol.mdl", cells = 6,
-    description = "A cache of random loot. It is gone when it is empty.", consumable = true, sounds = AMMO_CRATE, sequences = CRATE_ANIM,
-    fill = function(ent)
-        for _ = 1, math.random(2, 5) do
-            local pick = LOOT[math.random(#LOOT)]
-            Containers.AddAmmo(ent, pick[1], pick[2] * math.random(1, 3))
-        end
-    end,
-})
-
 Types.Add("suitcase", { file = true,
     name = "Suitcase", model = "models/weapons/w_suitcase_passenger.mdl", cells = 8,
     description = "Carried with what is in it.", sounds = { open = "items/ammo_pickup.wav", close = "items/ammo_pickup.wav" },
@@ -302,7 +277,7 @@ Types.Add("suitcase", { file = true,
 
 -- The bin of a town: what falls in it (or on it) goes in; nothing of it is shown.
 Types.Add("citybin", { file = true,
-    name = "City Trash Can", model = "models/props_trainstation/trashcan_indoor001a.mdl", cells = 6,
+    name = "City Trash Can", model = "models/props_trainstation/trashcan_indoor001b.mdl", cells = 6,
     description = "A public bin. What falls in it goes in.", sounds = METAL_DOOR, catch = true,
 })
 

@@ -4,8 +4,8 @@ return function(T, Mock, root, coreRoot)
 
     local CLASSES = {
         "ogp_ct_basic", "ogp_ct_double", "ogp_ct_box", "ogp_ct_bigbox", "ogp_ct_plastic", "ogp_ct_wardrobe", "ogp_ct_dresser", "ogp_ct_cabinet",
-        "ogp_ct_lockers", "ogp_ct_fridge", "ogp_ct_weapons", "ogp_ct_ammo", "ogp_ct_supply", "ogp_ct_armory", "ogp_ct_mega", "ogp_ct_dumpster",
-        "ogp_ct_trashbin", "ogp_ct_citybin", "ogp_ct_loot", "ogp_ct_suitcase", "ogp_ct_display", "ogp_ct_lidtest",
+        "ogp_ct_lockers", "ogp_ct_fridge", "ogp_ct_weapons", "ogp_ct_ammo", "ogp_ct_supply", "ogp_ct_armory", "ogp_ct_dumpster",
+        "ogp_ct_trashbin", "ogp_ct_citybin", "ogp_ct_suitcase", "ogp_ct_display", "ogp_ct_lidtest", "ogp_ct_stock", "ogp_ct_cache",
         "weapon_crowbar", "weapon_357", "weapon_ar2", "weapon_shotgun", "weapon_stunstick",
     }
 
@@ -33,6 +33,20 @@ return function(T, Mock, root, coreRoot)
         return ENT.PhysicsCollide ~= nil
     end
 
+    -- a type of another addon (the addon fills none of its own), and a container of it
+    local function custom(id, def)
+        local world, server, client, ply, Inv = setup({ ui = true })
+        for _, class in ipairs(CLASSES) do world.validClasses[class] = true end
+        def.name, def.model, def.description = def.name or id, "models/x.mdl", "x"
+        Inv.Containers.Types.Add(id, def)
+        local ent = server.env.ents.Create("ogp_ct_" .. id)
+        ent:SetModel("models/x.mdl")
+        ent:SetPos(server.env.Vector(60, 0, 0))
+        ent:Spawn()
+        envOf[ent] = Inv
+        return world, server, client, ply, Inv, ent
+    end
+
     local function copy(list)
         local out = {}
         for i, v in ipairs(list) do out[i] = v end
@@ -55,12 +69,18 @@ return function(T, Mock, root, coreRoot)
             local def = Types.Get(id)
             T.truthy(def.name and def.model and def.cells > 0 and def.description, id .. " is described")
         end
+        T.eq(Types.Get("mega"), nil, "no mega container")
+        T.eq(Types.Get("loot"), nil, "no loot cache")
+        for _, id in ipairs(Types.order) do
+            T.eq(Types.Get(id).fill, nil, id .. " comes with nothing in it")
+        end
+        T.eq(Types.Get("citybin").model, "models/props_trainstation/trashcan_indoor001b.mdl")
         local found = Inv.Containers.Find(ent)
         T.truthy(found, "the entity is a container")
         T.eq(Inv.Containers.Get(ent).cellCount, 12)
         T.eq(Inv.Containers.Get(ent).name, "Crate")
         T.eq(ent:GetNW2String("OGPInv.Desc"), "A wooden crate for anything.")
-        T.truthy(#Types.order >= 21, "the list asked for: crates, boxes, furniture, crates of weapons and ammunition, a display")
+        T.truthy(#Types.order >= 19, "the list asked for: crates, boxes, furniture, crates of weapons and ammunition, a display")
         for _, id in ipairs(Types.order) do
             T.falsy(string.find(Types.Get(id).model, "mcmodelpack", 1, true), id .. ": a model of the game itself")
             for _, sound in pairs(Types.Get(id).sounds or {}) do T.falsy(string.find(sound, "mcbrew", 1, true), id .. ": a sound of the game itself") end
@@ -113,10 +133,14 @@ return function(T, Mock, root, coreRoot)
 
     T.test("the use key closes the container it opened", function()
         local world, server, _, ply, Inv, ent = with("basic")
-        server.env.hook.Run("PlayerUse", ply, ent)
+        local function tap()
+            server.env.hook.Run("PlayerUse", ply, ent)
+            server.env.hook.Run("KeyRelease", ply, server.env.IN_USE)
+        end
+        tap()
         T.eq(Inv.Containers.Opened(ply), ent)
         world.time = world.time + 1
-        T.eq(server.env.hook.Run("PlayerUse", ply, ent), false)
+        tap()
         T.eq(Inv.Containers.Opened(ply), nil, "closed by the same key")
     end)
 
@@ -129,8 +153,18 @@ return function(T, Mock, root, coreRoot)
         T.truthy(ammo, "ammunition goes in")
     end)
 
-    T.test("the armory is full when it opens, nothing can be put in it, and it is full again at the next opening", function()
-        local world, server, client, ply, Inv, ent = with("armory")
+    T.test("a stock of another addon is full when it opens, nothing can be put in it, and it is full again at the next opening", function()
+        local Containers
+        local world, server, client, ply, Inv, ent = custom("stock", {
+            cells = 12, noInput = true, refill = true,
+            fill = function(e)
+                for _, class in ipairs({ "weapon_crowbar", "weapon_pistol", "weapon_357", "weapon_smg1", "weapon_ar2", "weapon_shotgun", "weapon_stunstick" }) do
+                    Containers.AddWeapon(e, class)
+                end
+                for _, ammo in ipairs({ { "Pistol", 64 }, { "357", 32 }, { "SMG1", 64 } }) do Containers.AddAmmo(e, ammo[1], ammo[2]) end
+            end,
+        })
+        Containers = Inv.Containers
         Inv.Containers.Open(ply, ent)
         world:Flush()
         local items = Inv.Containers.Items(ent)
@@ -164,8 +198,14 @@ return function(T, Mock, root, coreRoot)
         T.eq(ent.sounds[#ent.sounds], "MetalVehicle.ImpactSoft")
     end)
 
-    T.test("a loot cache comes with random ammunition and is gone when it is emptied", function()
-        local world, server, _, ply, Inv, ent = with("loot")
+    T.test("a cache of another addon comes with ammunition and is gone when it is emptied", function()
+        local Containers
+        local world, server, _, ply, Inv, ent = custom("cache", {
+            cells = 6, consumable = true,
+            fill = function(e) Containers.AddAmmo(e, "Pistol", 18) Containers.AddAmmo(e, "SMG1", 45) end,
+        })
+        Containers = Inv.Containers
+        Containers.Fill(ent)
         local items = Inv.Containers.Items(ent)
         T.truthy(#items >= 1, "something in it")
         Inv.Containers.Open(ply, ent)
@@ -183,6 +223,7 @@ return function(T, Mock, root, coreRoot)
         T.falsy(ok)
         T.eq(why, "that is not yours")
         server.env.hook.Run("PlayerUse", ply, ent)
+        server.env.hook.Run("KeyRelease", ply, server.env.IN_USE)
         T.eq(ent.sounds[#ent.sounds], "doors/default_locked.wav")
         ent.CPPIGetOwner = function() return ply end
         world.time = world.time + 1
@@ -348,7 +389,7 @@ return function(T, Mock, root, coreRoot)
         T.eq(tried(over(server, ent)), 1, "locked: nothing more")
     end)
 
-    T.test("a crate for weapons takes a weapon that falls on it and not a prop; the armory takes nothing; a crate does not take a crate", function()
+    T.test("a crate for weapons takes a weapon that falls on it and not a prop; a take-only container takes nothing; a crate does not take a crate", function()
         local world, server, _, ply, Inv, ent = with("weapons")
         fall(ent, over(server, ent))
         world:Flush()
@@ -361,7 +402,7 @@ return function(T, Mock, root, coreRoot)
         T.eq(#Inv.Containers.Items(ent), 1, "the weapon is in")
         T.eq(Inv.Containers.Items(ent)[1].class, "weapon_pistol")
 
-        local _, server2, _, _, Inv2, armory = with("armory")
+        local _, server2, _, _, Inv2, armory = custom("stock", { cells = 4, noInput = true, catch = true })
         local before = #Inv2.Containers.Items(armory)
         fall(armory, over(server2, armory))
         T.eq(#Inv2.Containers.Items(armory), before, "nothing can be put in")

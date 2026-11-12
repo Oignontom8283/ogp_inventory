@@ -15,6 +15,10 @@ local function build()
     local Skin = Inventory.Skin
 
     local function px(n) return math.max(1, math.floor(n * Inventory.Fit.ScreenScale() + 0.5)) end
+    -- The corners of the window: a small, even curve, as on the windows of the system (8 px), the same for the frame and for what is drawn
+    -- inside its 2 px edge (the bar, the red of the close button), which curves 2 px less.
+    local function corner() return px(8) end
+    local function innerCorner() return math.max(1, corner() - 2) end
 
     local panel
     local window, contents = nil, {} -- the panel of each tab, made the first time the tab is shown
@@ -64,7 +68,7 @@ local function build()
         local list, active = Tabs.List(), Tabs.Active()
         tabRects = {}
         -- the bar is dark; the open tab has the tone of the window under it, and its feet curve out into it
-        draw.RoundedBoxEx(px(9), 2, 2, w - 4, h - 1, P.head, true, true, false, false)
+        draw.RoundedBoxEx(innerCorner(), 2, 2, w - 4, h - 1, P.head, true, true, false, false)
         surface.SetDrawColor(P.barLine.r, P.barLine.g, P.barLine.b, 255)
         surface.DrawRect(2, h, w - 4, 1)
         local font = Skin.Font(px(13), 600)
@@ -114,8 +118,8 @@ local function build()
 
     -- The frame of the window: the mock-up's grey with a 2 px black edge, whatever the theme.
     local function paintFrame(win, w, h)
-        draw.RoundedBox(px(10), 0, 2, w, h, Color(0, 0, 0, 90))
-        Skin.Plate(0, 0, w, h, px(10), Skin.Palette.win, Skin.Palette.edge, 2)
+        draw.RoundedBox(corner(), 0, 2, w, h, Color(0, 0, 0, 90))
+        Skin.Plate(0, 0, w, h, corner(), Skin.Palette.win, Skin.Palette.edge, 2)
     end
 
     -- A plain cross, as on the windows of the system: no button around it; under the mouse the place goes red and the cross white.
@@ -124,7 +128,7 @@ local function build()
         if hovered then
             -- inside the 2 px frame, row by row, and along the curve of the corner of the window when it comes near it (the bar under it is
             -- drawn so): a plain rectangle would be drawn over the frame and over the curve
-            local radius, right = px(9), win:GetWide() - 2
+            local radius, right = innerCorner(), win:GetWide() - 2
             surface.SetDrawColor(down and 148 or 196, down and 32 or 43, down and 22 or 28, 255)
             for row = math.max(y, 2), y + h - 1 do
                 local limit = right
