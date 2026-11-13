@@ -55,6 +55,8 @@ Config.Add("permanent_moves", false, "A permanent container: false = it always c
 
 Config.Add("container_distance", 150, "How far from a chest a player can be to open it (and to keep it open)",
     { category = "containers", min = 10, max = 2000 })
+Config.Add("show_distance", 1000, "How far the things a container shows of what it holds (the plastic crate, the display table) are drawn, in units (1000 is about 19 m). 0: always",
+    { category = "containers", min = 0, max = 20000 })
 Config.Add("container_cells", 20, "How many cells the chest that comes with the addon (ogp_chest) has",
     { category = "containers", min = 1, max = 500, integer = true })
 

@@ -93,6 +93,7 @@ return function(T, Mock, root, coreRoot)
     T.test("the use key pressed and let go opens a chest once, even if the game repeats the use while it is down", function()
         local world, server, _, ply, Inv, chest, C = opened()
         local env = server.env
+        ply.traceHit = { entity = chest }
         ply.keys = { [env.IN_USE] = true }
         T.eq(env.hook.Run("PlayerUse", ply, chest), false, "the game does not do its own thing with it")
         world.time = world.time + 0.05
@@ -106,6 +107,76 @@ return function(T, Mock, root, coreRoot)
         env.hook.Run("KeyRelease", ply, env.IN_USE)
         T.eq(Inv.Containers.Opened(ply), chest, "a release with no press does nothing")
         T.eq(env.hook.Run("PlayerUse", ply, prop(env)), nil, "another prop is not touched")
+
+        -- pressed on it, let go looking elsewhere: nothing
+        Inv.Containers.Close(ply)
+        world.time = world.time + 1
+        env.hook.Run("PlayerUse", ply, chest)
+        ply.traceHit = nil
+        env.hook.Run("KeyRelease", ply, env.IN_USE)
+        T.eq(Inv.Containers.Opened(ply), nil, "not opened: the player looks elsewhere")
+    end)
+
+    T.test("a chest that cannot be carried says why when the key is held, and opens when it is let go; one someone uses is not carried", function()
+        local world, server, _, ply, Inv, chest = opened()
+        local env = server.env
+        ply.traceHit = { entity = chest }
+        local said
+        env.hook.Add("OGPInventory.Message", "test", function(_, ok, text) if not ok then said = text end end)
+        local replies = {}
+        local reply = Inv.Reply
+        Inv.Reply = function(p, ok, text) replies[#replies + 1] = text return reply(p, ok, text) end
+        chest:GetPhysicsObject():EnableMotion(false)
+        local function hold()
+            ply.keys = { [env.IN_USE] = true }
+            for _ = 1, 6 do
+                env.hook.Run("PlayerUse", ply, chest)
+                world.time = world.time + 0.1
+            end
+            ply.keys = {}
+            env.hook.Run("KeyRelease", ply, env.IN_USE)
+            world:Flush()
+        end
+        hold()
+        T.eq(ply.carrying, nil, "not taken")
+        T.eq(replies[1], "that is frozen", "told why")
+        T.eq(Inv.Containers.Opened(ply), chest, "then opened")
+        Inv.Containers.Close(ply)
+        chest:GetPhysicsObject():EnableMotion(true)
+
+        -- someone else looks in it: it is not carried
+        local other = { IsValid = function() return true end, EyePos = function() return chest:GetPos() end, GetPos = function() return chest:GetPos() end,
+            Alive = function() return true end }
+        Inv.Containers.Open(other, chest)
+        local ok, why = Inv.Containers.Carry(ply, chest)
+        T.falsy(ok)
+        T.eq(why, "someone is using it")
+        Inv.Containers.Close(other)
+        Inv.Reply = reply
+    end)
+
+    T.test("the use key that lets a carried chest go does not open it, and nobody opens a chest in someone's hands", function()
+        local world, server, _, ply, Inv, chest = opened()
+        local env = server.env
+        ply.traceHit = { entity = chest }
+        T.truthy(Inv.Containers.Carry(ply, chest))
+        chest.IsPlayerHolding = function() return true end
+        local ok, why = Inv.Containers.Open(ply, chest)
+        T.falsy(ok)
+        T.eq(why, "someone is carrying that")
+        -- E pressed to let it go: the game lets it go, and the release does nothing more
+        env.hook.Run("KeyPress", ply, env.IN_USE)
+        chest.IsPlayerHolding = nil
+        env.hook.Run("PlayerUse", ply, chest)
+        world.time = world.time + 0.1
+        env.hook.Run("KeyRelease", ply, env.IN_USE)
+        world:Flush()
+        T.eq(Inv.Containers.Opened(ply), nil, "not opened")
+        -- the next press opens it again
+        world.time = world.time + 1
+        env.hook.Run("PlayerUse", ply, chest)
+        env.hook.Run("KeyRelease", ply, env.IN_USE)
+        T.eq(Inv.Containers.Opened(ply), chest)
     end)
 
     T.test("the use key held down on a chest takes it in hand as a prop, and does not open it", function()
@@ -376,7 +447,7 @@ return function(T, Mock, root, coreRoot)
         T.eq(Inv.Containers.Opened(ply), nil, "and the chest with it")
     end)
 
-    T.test("the halo: white on the container looked at, green on the one the player has open, red on one someone else has open", function()
+    T.test("the halo: only on the container looked at, white, or red when someone else has it open; none on one in someone's hands", function()
         local world, server, client, ply, Inv, chest = opened()
         local Card = client.env.OGP.Inventory.ContainerCard
         local function sets()
@@ -389,13 +460,16 @@ return function(T, Mock, root, coreRoot)
         ply.traceHit = { entity = chest }
         w, g, r = sets()
         T.eq(w, 1, "white when looked at")
-        Inv.Containers.Open(ply, chest)
-        world:Flush()
-        w, g, r = sets()
-        T.eq(g, 1, "green: the player's")
-        T.eq(w, 0)
         chest:SetNW2Entity("OGPInv.User", { IsValid = function() return true end })
         w, g, r = sets()
-        T.eq(r, 1, "red: someone else's")
+        T.eq(r, 1, "red: looked at, and someone else has it open")
+        ply.traceHit = nil
+        w, g, r = sets()
+        T.eq(w + g + r, 0, "not looked at: no glow, even though someone has it open (it would be seen through the walls)")
+        chest:SetNW2Bool("OGPInv.Held", true)
+        ply.traceHit = { entity = chest }
+        w, g, r = sets()
+        T.eq(w + g + r, 0, "in someone's hands: no glow")
+        T.eq(Card.Target(), nil, "and no card")
     end)
 end

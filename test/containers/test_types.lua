@@ -37,6 +37,7 @@ return function(T, Mock, root, coreRoot)
     local function custom(id, def)
         local world, server, client, ply, Inv = setup({ ui = true })
         for _, class in ipairs(CLASSES) do world.validClasses[class] = true end
+        world.validClasses["ogp_ct_" .. id] = true
         def.name, def.model, def.description = def.name or id, "models/x.mdl", "x"
         Inv.Containers.Types.Add(id, def)
         local ent = server.env.ents.Create("ogp_ct_" .. id)
@@ -133,6 +134,7 @@ return function(T, Mock, root, coreRoot)
 
     T.test("the use key closes the container it opened", function()
         local world, server, _, ply, Inv, ent = with("basic")
+        ply.traceHit = { entity = ent }
         local function tap()
             server.env.hook.Run("PlayerUse", ply, ent)
             server.env.hook.Run("KeyRelease", ply, server.env.IN_USE)
@@ -188,14 +190,15 @@ return function(T, Mock, root, coreRoot)
         T.truthy(#Inv.Containers.Items(ent) >= 10, "full again")
     end)
 
-    T.test("a dumpster destroys what is in it when it is closed", function()
-        local world, server, _, ply, Inv, ent = with("dumpster")
-        Inv.Containers.Open(ply, ent)
-        Inv.AddTo(Inv.Containers.Get(ent).holder, Inv.NewItem(Inv.GetHandler("ogp_inventory.prop"), "brick", {}, { model = "models/brick.mdl", count = 3, weight = 1 }))
-        T.eq(#Inv.Containers.Items(ent), 1)
-        Inv.Containers.Close(ply)
-        T.eq(#Inv.Containers.Items(ent), 0, "gone")
-        T.eq(ent.sounds[#ent.sounds], "MetalVehicle.ImpactSoft")
+    T.test("the dumpster and the trash bin are plain containers: what is in them stays", function()
+        for _, id in ipairs({ "dumpster", "trashbin" }) do
+            local world, server, _, ply, Inv, ent = with(id)
+            Inv.Containers.Open(ply, ent)
+            Inv.AddTo(Inv.Containers.Get(ent).holder, Inv.NewItem(Inv.GetHandler("ogp_inventory.prop"), "brick", {}, { model = "models/brick.mdl", count = 3, weight = 1 }))
+            Inv.Containers.Close(ply)
+            T.eq(#Inv.Containers.Items(ent), 1, id .. " keeps it")
+            T.eq(Inv.Containers.Types.Get(id).onClose, nil)
+        end
     end)
 
     T.test("a cache of another addon comes with ammunition and is gone when it is emptied", function()
@@ -222,6 +225,7 @@ return function(T, Mock, root, coreRoot)
         local ok, why = Inv.Containers.Open(ply, ent)
         T.falsy(ok)
         T.eq(why, "that is not yours")
+        ply.traceHit = { entity = ent }
         server.env.hook.Run("PlayerUse", ply, ent)
         server.env.hook.Run("KeyRelease", ply, server.env.IN_USE)
         T.eq(ent.sounds[#ent.sounds], "doors/default_locked.wav")
@@ -284,8 +288,13 @@ return function(T, Mock, root, coreRoot)
         T.eq(spec.stats[1][2], "3/8")
     end)
 
-    T.test("a crate shows what is in it too, a bin of the town shows nothing, and no more than twelve things are sent", function()
-        local _, _, _, _, Inv, crate = with("basic")
+    T.test("an open crate shows what is in it too, a closed one and a bin of the town show nothing, and no more than twelve things are sent", function()
+        local _, _, _, _, Inv0, closed = with("basic")
+        Inv0.AddTo(Inv0.Containers.Get(closed).holder, Inv0.NewItem(Inv0.GetHandler("ogp_inventory.prop"), "brick", {}, { model = "models/brick.mdl", count = 1, weight = 1 }))
+        T.eq(closed:GetNW2String("OGPInv.Shown", ""), "", "a closed crate shows nothing")
+        for _, id in ipairs({ "basic", "double", "box", "bigbox" }) do T.eq(Inv0.Containers.Types.Get(id).show, nil, id) end
+        T.eq(closed:GetNW2Int("OGPInv.ShowDistance"), 1000, "how far it is drawn: the setting of the server")
+        local _, _, _, _, Inv, crate = with("plastic")
         local _, _, _, _, Inv2, bin = with("citybin")
         local store = Inv.Containers.Get(crate)
         local handler = Inv.GetHandler("ogp_inventory.prop")
@@ -294,9 +303,12 @@ return function(T, Mock, root, coreRoot)
         Inv2.AddTo(Inv2.Containers.Get(bin).holder, Inv2.NewItem(Inv2.GetHandler("ogp_inventory.prop"), "brick", {}, { model = "models/brick.mdl", count = 1, weight = 1 }))
         T.eq(bin:GetNW2String("OGPInv.Shown", ""), "", "it shows nothing")
         T.eq(Inv2.Containers.Types.Get("citybin").show, nil)
-        for i = 1, 20 do Inv.AddTo(store.holder, Inv.NewItem(handler, "thing" .. i, {}, { model = "models/t" .. i .. ".mdl", count = 1, weight = 1 })) end
+        local _, _, _, _, Inv3, big = custom("bigshow", { cells = 30, show = "heap" })
+        local bigStore = Inv3.Containers.Get(big)
+        local h3 = Inv3.GetHandler("ogp_inventory.prop")
+        for i = 1, 20 do Inv3.AddTo(bigStore.holder, Inv3.NewItem(h3, "thing" .. i, {}, { model = "models/t" .. i .. ".mdl", count = 1, weight = 1 })) end
         local count = 0
-        for _ in string.gmatch(crate:GetNW2String("OGPInv.Shown"), "[^|]+") do count = count + 1 end
+        for _ in string.gmatch(big:GetNW2String("OGPInv.Shown"), "[^|]+") do count = count + 1 end
         T.eq(count, 12)
     end)
 
@@ -359,7 +371,7 @@ return function(T, Mock, root, coreRoot)
         T.eq(ent.sounds[#ent.sounds], "physics/wood/wood_box_impact_soft3.wav")
     end)
 
-    T.test("what a container does not take is left alone: beside it, held, frozen, too big, of another player, locked", function()
+    T.test("what a container does not take is left alone: beside it, held, frozen, too big, locked", function()
         local world, server, client, ply, Inv, ent = with("basic")
         local function tried(thing)
             fall(ent, thing)
@@ -377,16 +389,8 @@ return function(T, Mock, root, coreRoot)
         local held = over(server, ent)
         held.IsPlayerHolding = function() return true end
         T.eq(tried(held), 0, "held with the physics gun")
-        ent.CPPIGetOwner = function() return ply end
-        local stranger = over(server, ent)
-        local other = server.env.ents.Create("prop_physics") -- anything valid will do for another owner
-        stranger.CPPIGetOwner = function() return other end
-        T.eq(tried(stranger), 0, "a prop of another player in the crate of a player")
-        local mine = over(server, ent)
-        mine.CPPIGetOwner = function() return ply end
-        T.eq(tried(mine), 1, "a prop of the player who owns the crate")
         Inv.Containers.SetLocked(ent, true, ply)
-        T.eq(tried(over(server, ent)), 1, "locked: nothing more")
+        T.eq(tried(over(server, ent)), 0, "locked: nothing")
     end)
 
     T.test("a crate for weapons takes a weapon that falls on it and not a prop; a take-only container takes nothing; a crate does not take a crate", function()
@@ -415,6 +419,44 @@ return function(T, Mock, root, coreRoot)
         T.falsy((Inv3.Containers.Catch(crate, box)))
     end)
 
+    T.test("anyone's prop goes in a container, keeps who owns it, and gets that owner back when it is put down (the one who puts it down if the owner is gone)", function()
+        local world, server, _, ply, Inv, bin = with("citybin")
+        bin.CPPIGetOwner = function() return ply end
+        local owner = { IsValid = function() return true end, SteamID64 = function() return "76561190000000042" end }
+        world.players[#world.players + 1] = owner
+        local thing = over(server, bin)
+        thing.CPPIGetOwner = function() return owner end
+        fall(bin, thing)
+        world:Flush()
+        local item = Inv.Containers.Items(bin)[1]
+        T.truthy(item, "in the bin")
+        local stored = Inv.Containers.Get(bin).inv.items[1]
+        T.eq(Inv.OwnerToRestore(stored, ply), owner, "its owner, while they are here")
+        table.remove(world.players)
+        T.eq(Inv.OwnerToRestore(stored, ply), ply, "the owner gone: the one who puts it down")
+    end)
+
+    T.test("a container with what it holds goes in an inventory, never in another container", function()
+        local world, server, _, ply, Inv, box = with("box")
+        local crate = server.env.ents.Create("ogp_ct_basic")
+        crate:SetModel("models/x.mdl")
+        crate:SetPos(ply:GetPos() + server.env.Vector(40, 0, 0))
+        crate:Spawn()
+        box:SetPos(ply:GetPos() + server.env.Vector(30, 0, 0))
+        Inv.AddTo(Inv.Containers.Get(box).holder, Inv.NewItem(Inv.GetHandler("ogp_inventory.prop"), "brick", {}, { model = "models/brick.mdl", count = 1, weight = 1 }))
+        world.dupAllowed.ogp_ct_box = true
+        local item = Inv.Take(ply, box)
+        T.truthy(item, "the box in the inventory")
+        T.truthy(item.container, "known as a container")
+        T.truthy(Inv.Summary(item).container, "and the client is told")
+        Inv.Containers.Open(ply, crate)
+        local slot
+        for _, it in ipairs(Inv.Items(ply)) do if it.container then slot = it.slot end end
+        local ok, why = Inv.Containers.Move(ply, false, slot, true, nil, 1)
+        T.falsy(ok)
+        T.eq(why, "a container does not go in a container")
+    end)
+
     T.test("the bin of the town takes what falls in it, and a wardrobe does not", function()
         local world, server, _, _, Inv, bin = with("citybin")
         fall(bin, over(server, bin))
@@ -423,6 +465,32 @@ return function(T, Mock, root, coreRoot)
         local _, server2, _, _, Inv2, wardrobe = with("wardrobe")
         T.falsy(fall(wardrobe, over(server2, wardrobe)), "a wardrobe does not catch")
         T.eq((Inv2.Containers.Catch(wardrobe, over(server2, wardrobe))), false)
+    end)
+
+    T.test("the card says why the player cannot open a container instead of the key, and offers to carry only what can be carried", function()
+        local world, server, client, ply, Inv, ent = with("lockers")
+        local Card = client.env.OGP.Inventory.ContainerCard
+        local me = client.env.LocalPlayer()
+        me.group = "user"
+        ent:GetPhysicsObject().GetMass = function() return 120 end -- a locker is heavy
+        Inv.Containers.Get(ent)
+        Inv.Containers.Publish(ent)
+        local function hints() return table.concat(Card.CardSpec(ent).hints, " / ") end
+        T.eq(hints(), "E: open", "nothing in the way; a heavy locker cannot be carried")
+        ent:SetNW2Bool("OGPInv.Carry", true)
+        T.eq(hints(), "E: open / Hold E: carry")
+        local other = { IsValid = function() return true end }
+        ent.CPPIGetOwner = function() return other end
+        local ok, err = pcall(Inv.Containers.Publish, ent)
+        T.truthy(ok, tostring(err))
+        T.eq(Card.CardSpec(ent).hints[1], "Not yours", "the lockers of another player")
+        ent.CPPIGetOwner = function() return me end
+        Inv.Containers.Publish(ent)
+        T.eq(Card.CardSpec(ent).hints[1], "E: open")
+        Inv.Containers.SetLocked(ent, true, other)
+        T.eq(Card.CardSpec(ent).hints[1], "Locked")
+        Inv.Containers.SetLocked(ent, true, me)
+        T.eq(Card.CardSpec(ent).hints[1], "E: open", "locked by the player")
     end)
 
     T.test("no container uses a model that the prop protection of DarkRP blocks by default", function()

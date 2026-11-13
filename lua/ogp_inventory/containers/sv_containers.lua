@@ -178,6 +178,16 @@ local function publish(ent)
     ent:SetNW2Int("OGPInv.Cells", math.floor(store.holder.cells()))
     ent:SetNW2Bool("OGPInv.Locked", ent.OGPContainerLocked ~= nil)
     ent:SetNW2Int("OGPInv.Reach", math.floor(Config.container_distance))
+    -- who may open it, for the card to say "Locked" or "Not yours" rather than the key (the server decides, sv_owner.lua and WhyNot)
+    local lock = ent.OGPContainerLocked
+    if ent.SetNW2Entity then ent:SetNW2Entity("OGPInv.LockOwner", lock and IsValid(lock.owner) and lock.owner or NULL) end
+    local owner = ent.CPPIGetOwner and ent:CPPIGetOwner()
+    if ent.SetNW2Entity then ent:SetNW2Entity("OGPInv.OwnerEnt", IsValid(owner) and owner or NULL) end
+    ent:SetNW2Bool("OGPInv.OwnerOnly", store.def.ownerOnly == true)
+    ent:SetNW2String("OGPInv.OwnerKind", tostring(ent.OGPOwnerKind or ""))
+    ent:SetNW2String("OGPInv.OwnerValue", tostring(ent.OGPOwnerValue or ""))
+    ent:SetNW2Bool("OGPInv.Carry", Containers.WhyNotLiftable and Containers.WhyNotLiftable(ent) == nil or false)
+    ent:SetNW2Int("OGPInv.ShowDistance", math.floor(Config.show_distance or 0))
     ent:SetNW2Bool("OGPInv.NoInput", store.def.noInput == true)
     ent:SetNW2Bool("OGPInv.Consumable", store.def.consumable == true)
     ent:SetNW2Bool("OGPInv.Permanent", ent.OGPPermanent == true)
@@ -380,7 +390,7 @@ end
 
 -- Why a container does not take `thing` (a prop, a weapon on the floor...) that has fallen on it or in it, or nil, and the handler that
 -- stores it. The rules of a player picking it up (its size, not frozen, not held, not part of a contraption...) and the rules of the
--- container (what it takes, whether it is locked); a prop of another player is not taken by a container that belongs to a player.
+-- container (what it takes, whether it is locked). Anyone's prop goes in: it keeps who owns it, and gets that owner back when it is put down.
 -- `placed`: it was seen over the opening already (at the moment it hit the container: a moment later it may have bounced off).
 function Containers.WhyNotCatch(ent, thing, placed)
     local def = Containers.Find(ent)
@@ -393,10 +403,6 @@ function Containers.WhyNotCatch(ent, thing, placed)
     local why = Inventory.WhyNotStorable(thing)
     if why then return why end
     if not placed and not overOpening(ent, thing) then return "it is not over the opening" end
-    if Config.require_owner and thing.CPPIGetOwner and ent.CPPIGetOwner then
-        local theirs, mine = thing:CPPIGetOwner(), ent:CPPIGetOwner()
-        if IsValid(theirs) and IsValid(mine) and theirs ~= mine then return "that is not yours" end
-    end
     local handler = Inventory.FindHandler(thing)
     if not handler then return "that cannot be picked up" end
     local store = Containers.Get(ent)
@@ -454,6 +460,7 @@ function Containers.WhyNot(ply, ent)
     local def = Containers.Find(ent)
     if not def then return "that is not a chest" end
     if Containers.DistanceTo(ply, ent) > Config.container_distance then return "that is too far" end
+    if ent.IsPlayerHolding and ent:IsPlayerHolding() then return "someone is carrying that" end
     local lock = ent.OGPContainerLocked
     if lock and lock.owner ~= ply then return "that is locked" end
     local whyOwner = Containers.WhyOwner and Containers.WhyOwner(ply, ent)
@@ -591,6 +598,7 @@ function Containers.Move(ply, fromChest, from, toChest, to, count)
     local item = Inventory.Grid.At(source.inv.items, from)
     if not item then return false, "there is nothing in that cell" end
     if toChest and store.allowed and not store.allowed[item.category] then return false, "that cannot go in there" end
+    if toChest and item.container then return false, "a container does not go in a container" end
     count = math.max(1, math.min(item.count, math.floor(tonumber(count) or item.count)))
     local entry = Inventory.DeepCopy(item)
     entry.count = count
@@ -613,11 +621,14 @@ hook.Add("OnEntityCreated", "OGPInventory.Containers", function(ent)
     end)
 end)
 
--- The use key pressed and let go at once opens a chest (or closes the one it opened); held down, it takes the chest in hand as the game does a
--- prop (a chest light enough to be carried: the game decides). The game runs PlayerUse again and again while the key is held: the press is
--- known by its first call, and what it does is decided when the key is let go, or when it has been held long enough.
+-- The use key pressed and let go at once opens a chest (or closes the one it opened), if the player still aims at it; held down, it takes the
+-- chest in hand as the game does a prop. A chest that cannot be carried (too heavy, frozen, permanent, open by someone) says why, and opens
+-- when the key is let go. The press that lets a carried chest go does nothing more. The game runs PlayerUse again and again while the key is
+-- held: the press is known by its first call, and what it does is decided when the key is let go, or when it has been held long enough.
 Containers.HOLD = 0.4
-local pressing = setmetatable({}, { __mode = "k" }) -- player -> { ent, since, done }
+Containers.CARRY_MASS = 35 -- the heaviest the hands of a player lift (the game's limit)
+local pressing = setmetatable({}, { __mode = "k" }) -- player -> { ent, since, done, refused }
+local carrying = setmetatable({}, { __mode = "k" }) -- player -> the chest they took in hand
 
 local function toggle(ply, ent)
     if opened[ply] == ent then
@@ -632,37 +643,93 @@ local function toggle(ply, ent)
     end
 end
 
--- Takes the chest in hand, as the use key does a prop. Returns true when the game took it.
+-- Is someone other than `ply` looking in the chest?
+local function usedByOther(ent, ply)
+    for viewer in pairs(viewers[ent] or {}) do
+        if viewer ~= ply and IsValid(viewer) and opened[viewer] == ent then return true end
+    end
+    return false
+end
+
+-- Why a chest cannot be taken in hand, whoever takes it (its weight, frozen, permanent...), or nil.
+function Containers.WhyNotLiftable(ent)
+    if ent.OGPPermanent or ent.OGPOwnerKind then return "that stays where it is" end
+    local phys = ent.GetPhysicsObject and ent:GetPhysicsObject()
+    if not phys or not IsValid(phys) then return "that cannot be carried" end
+    if phys.IsMotionEnabled and not phys:IsMotionEnabled() then return "that is frozen" end
+    if phys.GetMass and phys:GetMass() > Containers.CARRY_MASS then return "that is too heavy to carry" end
+    return nil
+end
+
+-- Why `ply` cannot take the chest in hand, or nil.
+function Containers.WhyNotCarry(ply, ent)
+    local why = Containers.WhyNotLiftable(ent)
+    if why then return why end
+    if usedByOther(ent, ply) then return "someone is using it" end
+    if not ply.PickupObject then return "that cannot be carried" end
+    if hook.Run("AllowPlayerPickup", ply, ent) == false then return "you cannot carry that" end
+    return nil
+end
+
+-- Takes the chest in hand, as the use key does a prop. Returns true, or false and why.
 function Containers.Carry(ply, ent)
+    local why = Containers.WhyNotCarry(ply, ent)
+    if why then return false, why end
     if opened[ply] == ent then Containers.Close(ply) end
-    if not ply.PickupObject then return false end
-    local phys = ent:GetPhysicsObject()
-    if not IsValid(phys) or (phys.IsMotionEnabled and not phys:IsMotionEnabled()) then return false end
-    if hook.Run("AllowPlayerPickup", ply, ent) == false then return false end
     ply:PickupObject(ent)
+    carrying[ply] = ent
+    Containers.Watch()
     return true
 end
 
--- The use key let go: a short press opens or closes.
+-- Does the player aim at this chest?
+local function aimsAt(ply, ent)
+    if not ply.EyePos or not ply.GetAimVector then return true end
+    local eye = ply:EyePos()
+    local tr = util.TraceLine({ start = eye, endpos = eye + ply:GetAimVector() * 4096, filter = ply })
+    return tr ~= nil and tr.Entity == ent
+end
+
+-- The use key let go: a short press opens or closes; a long one that could not carry the chest opens it.
 function Containers.UseReleased(ply)
     local press = pressing[ply]
     pressing[ply] = nil
-    if not press or press.done or not IsValid(press.ent) then return end
+    if not press or not IsValid(press.ent) then return end
+    if press.done and not press.refused then return end
+    if not aimsAt(ply, press.ent) then return end
     local now = SysTime()
     if lastUse[ply] and now - lastUse[ply] < 0.2 then return end
     lastUse[ply] = now
     toggle(ply, press.ent)
 end
 
+-- The use key pressed while a chest is in hand: it lets it go (the game does that), and nothing else.
+hook.Add("KeyPress", "OGPInventory.Containers", function(ply, key)
+    if key ~= IN_USE then return end
+    local ent = carrying[ply]
+    if not ent then return end
+    carrying[ply] = nil
+    if IsValid(ent) then pressing[ply] = { ent = ent, since = SysTime(), done = true } end
+end)
+
 hook.Add("PlayerUse", "OGPInventory.Containers", function(ply, ent)
     if not Containers.Find(ent) then return end
     if ent.IsPlayerHolding and ent:IsPlayerHolding() then return end -- in hand: the key lets it go, as for a prop
     local press = pressing[ply]
     if not press or press.ent ~= ent then
+        if carrying[ply] == ent then -- it was let go by this very press
+            carrying[ply] = nil
+            pressing[ply] = { ent = ent, since = SysTime(), done = true }
+            return false
+        end
         pressing[ply] = { ent = ent, since = SysTime() }
     elseif not press.done and SysTime() - press.since >= Containers.HOLD then
         press.done = true
-        Containers.Carry(ply, ent)
+        local ok, why = Containers.Carry(ply, ent)
+        if not ok then
+            press.refused = true
+            Inventory.Reply(ply, false, why)
+        end
     end
     return false -- what the key does is decided above, not by the game
 end)
@@ -681,6 +748,41 @@ hook.Add("Think", "OGPInventory.ContainerUse", function()
             pressing[ply] = nil
         end
     end
+end)
+
+-- In hand, and can be carried: told to the clients (the card says "Hold E: carry" only when it can be; nothing of a chest in hand is shown),
+-- looked at a few times a second (a chest is taken by the hands, the physics gun, the gravity gun; frozen, unfrozen... in many ways).
+local nextWatch = 0
+function Containers.Watch()
+    nextWatch = 0
+end
+
+local function watch()
+    for ent in pairs(stores) do
+        if IsValid(ent) and ent.SetNW2Bool then
+            local held = ent.IsPlayerHolding and ent:IsPlayerHolding() or false
+            if ent.OGPHeld ~= held then
+                ent.OGPHeld = held
+                ent:SetNW2Bool("OGPInv.Held", held)
+            end
+            local liftable = Containers.WhyNotLiftable(ent) == nil
+            if ent.OGPLiftable ~= liftable then
+                ent.OGPLiftable = liftable
+                ent:SetNW2Bool("OGPInv.Carry", liftable)
+            end
+        end
+    end
+    for ply, ent in pairs(carrying) do
+        if not IsValid(ply) or not IsValid(ent) or not ent.OGPHeld then carrying[ply] = nil end
+    end
+end
+Containers.WatchNow = watch
+
+hook.Add("Think", "OGPInventory.ContainerHeld", function()
+    local now = SysTime()
+    if now < nextWatch then return end
+    nextWatch = now + 0.25
+    watch()
 end)
 
 -- A chest that is too far, or gone, or a player who died, is closed.

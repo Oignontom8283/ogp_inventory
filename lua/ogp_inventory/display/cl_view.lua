@@ -197,8 +197,12 @@ local function build()
         Display.Open()
         if window:IsOpen() then widen(true) end
     end)
+    -- a chest is only opened with the window shut: the window that opened with it closes with it (too far, taken in hand, the use key)
     hook.Add("OGPInventory.ContainerClosed", "OGPInventory.View", function()
-        if window:IsOpen() then widen(false) end
+        if window:IsOpen() then
+            widen(false)
+            Display.Close()
+        end
     end)
 
     -- the panel shows what the client believes, at once: each change redraws it (a closed window is drawn again when it opens)

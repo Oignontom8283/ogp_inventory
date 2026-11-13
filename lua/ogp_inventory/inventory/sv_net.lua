@@ -60,6 +60,7 @@ function Inventory.Summary(item)
         name = item.name, model = item.model, class = item.class, category = item.category, count = item.count, weight = item.weight,
         actions = actionsOf(item), weaponSlot = item.handler == "ogp_inventory.weapon" and item.data.slot or nil,
         weaponSlotPos = item.handler == "ogp_inventory.weapon" and item.data.slotPos or nil,
+        container = item.container or nil,
     }
 end
 

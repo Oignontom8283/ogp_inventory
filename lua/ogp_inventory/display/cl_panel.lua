@@ -1020,6 +1020,7 @@ function Inventory.DefinePanel(ui)
                 if not container then return "no chest is open" end
                 if container.noInput then return "nothing can be put in there" end
                 if container.categories and not container.categories[c.category] then return "that cannot go in there" end
+                if c.side ~= "ctr" and c.item and c.item.container then return "a container does not go in a container" end
             end
             local function carriesWeapon(class)
                 for _, weapon in ipairs(state.weapons) do if weapon.class == class then return true end end

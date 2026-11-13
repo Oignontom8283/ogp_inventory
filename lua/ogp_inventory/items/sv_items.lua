@@ -200,6 +200,7 @@ function Inventory.NewItem(handler, class, data, info)
         handler = handler.id, class = class, data = data or {}, count = math.max(1, math.floor(tonumber(info.count) or 1)),
         name = info.name or niceName(class, model), model = model, category = category, weight = math.max(0, tonumber(info.weight) or 0),
     }
+    if info.container then item.container = true end -- a container (with what it holds): it does not go in another one
     if handler.Signature then item.sig = handler.Signature(item) else item.sig = Inventory.Signature(handler.id, class, model, item.data) end
     item.stack = Inventory.Hash(item.sig)
     return item

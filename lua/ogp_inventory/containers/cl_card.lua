@@ -38,6 +38,7 @@ function Card.Target()
     local tr = util.TraceLine({ start = eye, endpos = eye + ply:GetAimVector() * LOOK, filter = ply })
     local ent = tr and tr.Entity
     if not Card.IsContainer(ent) then return nil end
+    if ent:GetNW2Bool("OGPInv.Held", false) then return nil end -- in someone's hands: nothing is shown of it
     if Inventory.Containers.DistanceTo(ply, ent) > ent:GetNW2Int("OGPInv.Reach", 150) then return nil end
     return ent
 end
@@ -61,6 +62,23 @@ function Card.Spec(ent)
     }
 end
 
+-- Why the local player cannot open this container, in a word for the card ("Locked", "Not yours"...), or nil. The server decides
+-- (Containers.WhyNot); this only reads what it set on the entity.
+function Card.Refusal(ent)
+    local ply = LocalPlayer()
+    if not IsValid(ply) then return nil end
+    if ent:GetNW2Bool("OGPInv.Locked", false) and ent:GetNW2Entity("OGPInv.LockOwner") ~= ply then return "Locked" end
+    if ply.IsAdmin and ply:IsAdmin() then return nil end
+    if ent:GetNW2Bool("OGPInv.OwnerOnly", false) then
+        local owner = ent:GetNW2Entity("OGPInv.OwnerEnt")
+        if IsValid(owner) and owner ~= ply then return "Not yours" end
+    end
+    local kind, value = ent:GetNW2String("OGPInv.OwnerKind", ""), ent:GetNW2String("OGPInv.OwnerValue", "")
+    if kind == "job" and ply.Team and tostring(ply:Team()) ~= value then return "Not your job" end
+    if kind == "rank" and ply.GetUserGroup and ply:GetUserGroup() ~= value then return "Not your rank" end
+    return nil
+end
+
 -- What the card of the inventory says about a container (the same card as an item's).
 function Card.CardSpec(ent)
     local spec = Card.Spec(ent)
@@ -69,12 +87,16 @@ function Card.CardSpec(ent)
     if spec.permanent then tags[#tags + 1] = { "Permanent", "accent" } end
     if spec.noInput then tags[#tags + 1] = { "Take only", "warning" } end
     if spec.consumable then tags[#tags + 1] = { "Consumable", "warning" } end
-    local key = input and input.LookupBinding and input.LookupBinding("+use") or "E"
+    local key = string.upper(tostring(input and input.LookupBinding and input.LookupBinding("+use") or "E"))
+    local refusal = Card.Refusal(ent)
+    local carry = ent:GetNW2Bool("OGPInv.Carry", false)
+    local hints = { refusal or (key .. ": open") }
+    if carry then hints[#hints + 1] = "Hold " .. key .. ": carry" end
     return {
-        key = table.concat({ ent:EntIndex(), spec.title, tostring(spec.owner), spec.used, spec.cells, tostring(spec.locked), tostring(spec.permanent) }, "|"),
+        key = table.concat({ ent:EntIndex(), spec.title, tostring(spec.owner), spec.used, spec.cells, tostring(spec.locked), tostring(spec.permanent), tostring(refusal), tostring(carry) }, "|"),
         title = spec.title, subtitle = spec.owner and ("Owner: " .. spec.owner) or "Container", accent = "success", model = spec.model,
         description = spec.description ~= "" and spec.description or nil, stats = stats, tags = tags,
-        hints = { string.upper(tostring(key or "E")) .. ": open", "Hold " .. string.upper(tostring(key or "E")) .. ": carry" },
+        hints = hints,
     }
 end
 
@@ -214,22 +236,16 @@ end
 
 local HALO_LOOKED, HALO_MINE, HALO_TAKEN = Color(255, 255, 255), Color(0, 255, 0), Color(255, 0, 0)
 
--- The glow, as the mod has it: white on the container looked at, red on one that someone else has open, green on the one the player has open.
--- Returns the lists given to halo.Add (for the tests).
+-- The glow: only on the container the player looks at (close enough to open it), and only for them; white, red when someone else has it
+-- open, green when it is theirs. Hidden by walls like the container. Returns the lists given to halo.Add (for the tests).
 function Card.Halos()
     local ply = LocalPlayer()
     if not IsValid(ply) then return {} end
     local looked = (not windowOpen()) and Card.Target() or nil
     local white, green, red = {}, {}, {}
-    for _, ent in ipairs(Card.Containers()) do
-        if IsValid(ent) then
-            local user = ent.GetNW2Entity and ent:GetNW2Entity("OGPInv.User")
-            if IsValid(user) then
-                if user == ply then green[#green + 1] = ent else red[#red + 1] = ent end
-            elseif ent == looked then
-                white[#white + 1] = ent
-            end
-        end
+    if IsValid(looked) then
+        local user = looked.GetNW2Entity and looked:GetNW2Entity("OGPInv.User")
+        if IsValid(user) and user == ply then green[1] = looked elseif IsValid(user) then red[1] = looked else white[1] = looked end
     end
     return { { white, HALO_LOOKED }, { green, HALO_MINE }, { red, HALO_TAKEN } }
 end
@@ -237,7 +253,7 @@ end
 hook.Add("PreDrawHalos", "OGPInventory.ContainerHalo", function()
     if not (halo and halo.Add) then return end
     for _, set in ipairs(Card.Halos()) do
-        if #set[1] > 0 then halo.Add(set[1], set[2], 2, 2, 1, true, true) end
+        if #set[1] > 0 then halo.Add(set[1], set[2], 2, 2, 1, true, false) end
     end
 end)
 

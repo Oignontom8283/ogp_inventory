@@ -373,7 +373,7 @@ function Inventory.Place(ply, id, count)
         local ent = handler.Restore(item, ply, target + Vector(0, 0, (i - 1) * 24), angle)
         if not IsValid(ent) then break end
         if ent.OBBMins then ent:SetPos(target + Vector(0, 0, (i - 1) * 24 - ent:OBBMins().z)) end
-        if ent.CPPISetOwner then ent:CPPISetOwner(ply) end
+        if ent.CPPISetOwner then ent:CPPISetOwner(Inventory.OwnerToRestore and Inventory.OwnerToRestore(item, ply) or ply) end
         local phys = ent.GetPhysicsObject and ent:GetPhysicsObject()
         if phys and IsValid(phys) then phys:Wake() end
         placed[#placed + 1] = ent

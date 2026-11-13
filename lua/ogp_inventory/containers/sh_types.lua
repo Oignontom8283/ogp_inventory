@@ -137,6 +137,7 @@ function Types.Add(id, def)
             cells = def.cells, name = def.name, description = def.description, categories = def.categories,
             sounds = def.sounds, sequences = def.sequences, lid = def.lid, noInput = def.noInput, consumable = def.consumable,
             fill = def.fill, refill = def.refill, onClose = def.onClose, CanOpen = def.CanOpen, denySound = def.denySound, catch = def.catch, show = def.show,
+            ownerOnly = def.ownerOnly,
         })
     end
 end
@@ -148,24 +149,6 @@ local function ownerOnly(ply, ent)
     local owner = ent.CPPIGetOwner and ent:CPPIGetOwner()
     if IsValid(owner) and owner ~= ply and not (ply.IsAdmin and ply:IsAdmin()) then return false, "that is not yours" end
     return true
-end
-
-local function sparks(ent)
-    if not (EffectData and util and util.Effect) then return end
-    local data = EffectData()
-    data:SetOrigin(ent:WorldSpaceCenter())
-    data:SetNormal(Vector(0, 0, 1))
-    data:SetAngles(Angle(0, 0, 0))
-    util.Effect("ManhackSparks", data)
-end
-
--- What is put in it is destroyed when it is closed.
-local function destroyOnClose(ent, store)
-    if #store.inv.items == 0 then return end
-    store.inv.items = {}
-    store.holder.changed()
-    ent:EmitSound("MetalVehicle.ImpactSoft")
-    sparks(ent)
 end
 
 -- Every model and sound here is of the game itself (Half-Life 2 and Garry's Mod): nothing of another addon.
@@ -182,25 +165,25 @@ local CRATE_ANIM = { open = "Open", close = "Close" }
 Types.Add("basic", { file = true,
     name = "Crate", model = "models/props_junk/wood_crate001a.mdl", cells = 12,
     description = "A wooden crate for anything.", sounds = WOOD,
-    catch = true, show = "heap", showDepth = 0.12,
+    catch = true,
 })
 
 Types.Add("double", { file = true,
     name = "Double Crate", model = "models/props_junk/wood_crate002a.mdl", cells = 24,
     description = "A long wooden crate, twice the room.", sounds = WOOD,
-    catch = true, show = "heap", showDepth = 0.12,
+    catch = true,
 })
 
 Types.Add("box", { file = true,
     name = "Cardboard Box", model = "models/props_junk/cardboard_box004a.mdl", cells = 4,
     description = "A small box. Small enough to be carried, with what is in it.", sounds = CARDBOARD,
-    catch = true, show = "heap", showDepth = 0.2,
+    catch = true,
 })
 
 Types.Add("bigbox", { file = true,
     name = "Large Cardboard Box", model = "models/props_junk/cardboard_box001a.mdl", cells = 8,
     description = "A large cardboard box.", sounds = CARDBOARD,
-    catch = true, show = "heap", showDepth = 0.2,
+    catch = true,
 })
 
 Types.Add("plastic", { file = true,
@@ -227,7 +210,7 @@ Types.Add("cabinet", { file = true,
 Types.Add("lockers", { file = true,
     name = "Personal Lockers", model = "models/props_c17/lockers001a.mdl", cells = 24,
     description = "Only the owner can open these.", sounds = LOCKER,
-    CanOpen = ownerOnly, denySound = "doors/default_locked.wav",
+    CanOpen = ownerOnly, ownerOnly = true, denySound = "doors/default_locked.wav",
 })
 
 Types.Add("fridge", { file = true,
@@ -261,12 +244,12 @@ Types.Add("armory", { file = true,
 
 Types.Add("dumpster", { file = true,
     name = "Dumpster", model = "models/props_junk/trashdumpster01a.mdl", cells = 12,
-    description = "Destroys what is put in it when it is closed.", sounds = HEAVY_DOOR, onClose = destroyOnClose,
+    description = "A big dumpster.", sounds = HEAVY_DOOR,
 })
 
 Types.Add("trashbin", { file = true,
     name = "Trash Bin", model = "models/props_junk/trashbin01a.mdl", cells = 4,
-    description = "Destroys what is put in it when it is closed.", sounds = PLASTIC, onClose = destroyOnClose,
+    description = "A small trash bin.", sounds = PLASTIC,
 })
 
 Types.Add("suitcase", { file = true,

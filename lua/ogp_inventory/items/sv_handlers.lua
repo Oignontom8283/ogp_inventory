@@ -36,6 +36,26 @@ local function copyOf(ent)
     return data
 end
 
+-- Who owns a prop, kept with it while it is in an inventory (a player's or a container's): the SteamID64 of the player the prop protection
+-- names (nil: nobody). The key is taken off the copy before the duplicator sees it.
+local OWNER_KEY = "OGPInvOwner"
+
+local function ownerOf(ent)
+    local owner = ent.CPPIGetOwner and ent:CPPIGetOwner()
+    if IsValid(owner) and owner.SteamID64 then return owner:SteamID64() end
+    return nil
+end
+
+-- The player a placed prop belongs to: its owner when they are on the server, else the player who puts it down.
+function Inventory.OwnerToRestore(item, ply)
+    local id = type(item.data) == "table" and item.data[OWNER_KEY] or nil
+    if id and player and player.GetBySteamID64 then
+        local owner = player.GetBySteamID64(id)
+        if IsValid(owner) then return owner end
+    end
+    return ply
+end
+
 local function storeEntity(ent)
     -- a container: what it holds goes with it (the duplicator modifier of containers/sv_permanent.lua), and weighs with it
     local Containers = Inventory.Containers
@@ -43,17 +63,19 @@ local function storeEntity(ent)
     if store and Containers.Stash then Containers.Stash(ent) end
     local data = copyOf(ent)
     if not data then return nil, "this entity cannot be copied" end
+    data[OWNER_KEY] = ownerOf(ent)
     local model = ent:GetModel() or ""
     local weight = weightOf(ent)
     if store then
         for _, item in ipairs(store.inv.items) do weight = weight + (item.weight or 0) * (item.count or 1) end
     end
-    return data, { name = Inventory.NiceName(ent:GetClass(), model), model = model, weight = weight, class = ent:GetClass() }
+    return data, { name = Inventory.NiceName(ent:GetClass(), model), model = model, weight = weight, class = ent:GetClass(), container = store ~= nil }
 end
 
 local function restoreEntity(item, ply, pos, ang)
     if not duplicator or not duplicator.CreateEntityFromTable then return nil end
     local data = deepCopy(item.data)
+    data[OWNER_KEY] = nil
     data.Pos, data.Angle = pos, ang
     local ent = duplicator.CreateEntityFromTable(ply, data)
     if not IsValid(ent) then return nil end

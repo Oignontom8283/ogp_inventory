@@ -2,7 +2,7 @@
 -- this draws them, on every client, as models of their own:
 --
 --   show = "table"  arranged on top, as things set out on a table: in rows, a little turned, each as big as its place allows
---   show = "heap"   thrown in anyhow, in a heap at the opening of the container (def.showDepth: how deep in it they lie, 0 on top of it, 1 at its base)
+--   show = "heap"   thrown in anyhow, in a heap in an open container (the plastic crate) (def.showDepth: how deep in it they lie, 0 on top of it, 1 at its base)
 --
 -- Where each one goes is worked out once, from the box of the container and the position of the thing in the list (Show.Layout, no randomness
 -- that changes from one frame to the next), in the space of the container: it moves with it.
@@ -103,8 +103,16 @@ local function build(ent, def, text)
     return state
 end
 
+-- Is the container too far for what it shows to be drawn (the server's show_distance, 0: never too far)?
+function Show.TooFar(ent)
+    local limit = ent:GetNW2Int("OGPInv.ShowDistance", 1000)
+    if limit <= 0 then return false end
+    return EyePos():DistToSqr(ent:GetPos()) > limit * limit
+end
+
 -- Draws what the container holds (called by its entity, which has drawn itself).
 function Show.Draw(ent, def)
+    if Show.TooFar(ent) then return end
     local text = ent:GetNW2String("OGPInv.Shown", "")
     local state = ent.OGPShowState
     if not state or state.key ~= text then

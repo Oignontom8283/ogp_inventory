@@ -401,6 +401,7 @@ function Client.MoveBetween(fromSide, from, toSide, to, count)
     if toSide == "ctr" and fromSide ~= "ctr" then
         if state.container.noInput then return refuse("nothing can be put in there") end
         if item and state.container.categories and not state.container.categories[item.category] then return refuse("that cannot go in there") end
+        if item and item.container then return refuse("a container does not go in a container") end
     end
     local total = item and item.count or 1
     count = math.min(clampCount(count, total), total)
