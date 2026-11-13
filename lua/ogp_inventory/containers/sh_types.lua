@@ -165,25 +165,21 @@ local CRATE_ANIM = { open = "Open", close = "Close" }
 Types.Add("basic", { file = true,
     name = "Crate", model = "models/props_junk/wood_crate001a.mdl", cells = 12,
     description = "A wooden crate for anything.", sounds = WOOD,
-    catch = true,
 })
 
 Types.Add("double", { file = true,
     name = "Double Crate", model = "models/props_junk/wood_crate002a.mdl", cells = 24,
     description = "A long wooden crate, twice the room.", sounds = WOOD,
-    catch = true,
 })
 
 Types.Add("box", { file = true,
     name = "Cardboard Box", model = "models/props_junk/cardboard_box004a.mdl", cells = 4,
     description = "A small box. Small enough to be carried, with what is in it.", sounds = CARDBOARD,
-    catch = true,
 })
 
 Types.Add("bigbox", { file = true,
     name = "Large Cardboard Box", model = "models/props_junk/cardboard_box001a.mdl", cells = 8,
     description = "A large cardboard box.", sounds = CARDBOARD,
-    catch = true,
 })
 
 Types.Add("plastic", { file = true,
@@ -221,25 +217,21 @@ Types.Add("fridge", { file = true,
 Types.Add("weapons", { file = true,
     name = "Weapon Crate", model = "models/items/ammocrate_rockets.mdl", cells = 12, categories = { "weapons" },
     description = "Weapons only.", sounds = AMMO_CRATE, sequences = CRATE_ANIM,
-    catch = true,
 })
 
 Types.Add("ammo", { file = true,
     name = "Ammo Crate", model = "models/items/ammocrate_smg1.mdl", cells = 12, categories = { "ammo" },
     description = "Ammunition only.", sounds = AMMO_CRATE, sequences = CRATE_ANIM,
-    catch = true,
 })
 
 Types.Add("supply", { file = true,
     name = "Supply Crate", model = "models/items/ammocrate_grenade.mdl", cells = 18,
     description = "A military crate for anything.", sounds = AMMO_CRATE, sequences = CRATE_ANIM,
-    catch = true,
 })
 
 Types.Add("armory", { file = true,
     name = "Armory", model = "models/items/ammocrate_ar2.mdl", cells = 24, admin = true, categories = { "weapons", "ammo" },
     description = "Weapons and ammunition, for those the admins trust.", sounds = AMMO_CRATE, sequences = CRATE_ANIM,
-    catch = true,
 })
 
 Types.Add("dumpster", { file = true,
@@ -267,5 +259,5 @@ Types.Add("citybin", { file = true,
 -- Not quite a container: it holds a few things, and they are seen on it, arranged as on a table.
 Types.Add("display", { file = true,
     name = "Display Table", model = "models/props_c17/furnituretable002a.mdl", cells = 8,
-    description = "Shows what is put on it, arranged on top.", sounds = WOOD, catch = true, show = "table",
+    description = "Shows what is put on it, arranged on top.", sounds = WOOD, show = "table",
 })

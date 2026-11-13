@@ -359,8 +359,23 @@ return function(T, Mock, root, coreRoot)
         return thing
     end
 
-    T.test("a prop that falls on a crate goes in it, and is gone from the world", function()
-        local world, server, client, ply, Inv, ent = with("basic")
+    T.test("only the City Trash Can and the Plastic Crate take what falls in them; no other container", function()
+        local _, _, _, _, Inv = with("basic")
+        local catching = {}
+        for _, id in ipairs(Inv.Containers.Types.order) do
+            if Inv.Containers.Types.Get(id).catch then catching[#catching + 1] = id end
+        end
+        table.sort(catching)
+        T.eq(table.concat(catching, ","), "citybin,plastic")
+        for _, id in ipairs({ "basic", "double", "box", "bigbox", "weapons", "ammo", "supply", "armory", "display", "dumpster", "trashbin" }) do
+            local world, server, _, _, Inv2, ent = with(id)
+            T.falsy(fall(ent, over(server, ent)), id .. " does not catch")
+            T.eq((Inv2.Containers.Catch(ent, over(server, ent))), false, id .. " refuses")
+        end
+    end)
+
+    T.test("a prop that falls in the plastic crate goes in it, and is gone from the world", function()
+        local world, server, client, ply, Inv, ent = with("plastic")
         local thing = over(server, ent)
         fall(ent, thing)
         world:Flush()
@@ -368,11 +383,11 @@ return function(T, Mock, root, coreRoot)
         T.eq(Inv.Containers.Items(ent)[1].class, "prop_physics")
         T.falsy(thing:IsValid(), "gone from the world")
         T.truthy(ent:GetNW2String("OGPInv.Shown") ~= "", "and shown in it")
-        T.eq(ent.sounds[#ent.sounds], "physics/wood/wood_box_impact_soft3.wav")
+        T.eq(ent.sounds[#ent.sounds], "physics/plastic/plastic_box_impact_soft2.wav")
     end)
 
     T.test("what a container does not take is left alone: beside it, held, frozen, too big, locked", function()
-        local world, server, client, ply, Inv, ent = with("basic")
+        local world, server, client, ply, Inv, ent = with("plastic")
         local function tried(thing)
             fall(ent, thing)
             world:Flush()
@@ -393,11 +408,8 @@ return function(T, Mock, root, coreRoot)
         T.eq(tried(over(server, ent)), 0, "locked: nothing")
     end)
 
-    T.test("a crate for weapons takes a weapon that falls on it and not a prop; a take-only container takes nothing; a crate does not take a crate", function()
-        local world, server, _, ply, Inv, ent = with("weapons")
-        fall(ent, over(server, ent))
-        world:Flush()
-        T.eq(#Inv.Containers.Items(ent), 0, "a prop is not a weapon")
+    T.test("the plastic crate takes a weapon that falls in it; a take-only container takes nothing; a crate does not take a crate", function()
+        local world, server, _, ply, Inv, ent = with("plastic")
         local gun = server.env.ents.Create("weapon_pistol")
         gun:Spawn()
         gun:SetPos(ent:GetPos() + server.env.Vector(0, 0, 20))
@@ -411,7 +423,7 @@ return function(T, Mock, root, coreRoot)
         fall(armory, over(server2, armory))
         T.eq(#Inv2.Containers.Items(armory), before, "nothing can be put in")
 
-        local _, server3, _, _, Inv3, crate = with("basic")
+        local _, server3, _, _, Inv3, crate = with("plastic")
         local box = server3.env.ents.Create("ogp_ct_box")
         box:SetModel("models/x.mdl")
         box:SetPos(crate:GetPos() + server3.env.Vector(0, 0, 20))
