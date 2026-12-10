@@ -68,14 +68,14 @@ function Card.Refusal(ent)
     local ply = LocalPlayer()
     if not IsValid(ply) then return nil end
     if ent:GetNW2Bool("OGPInv.Locked", false) and ent:GetNW2Entity("OGPInv.LockOwner") ~= ply then return "Locked" end
-    if ply.IsAdmin and ply:IsAdmin() then return nil end
+    if Inventory.May(ply, Inventory.OPEN_ANY) then return nil end
     if ent:GetNW2Bool("OGPInv.OwnerOnly", false) then
         local owner = ent:GetNW2Entity("OGPInv.OwnerEnt")
         if IsValid(owner) and owner ~= ply then return "Not yours" end
     end
     local kind, value = ent:GetNW2String("OGPInv.OwnerKind", ""), ent:GetNW2String("OGPInv.OwnerValue", "")
     if kind == "job" and ply.Team and tostring(ply:Team()) ~= value then return "Not your job" end
-    if kind == "rank" and ply.GetUserGroup and ply:GetUserGroup() ~= value then return "Not your rank" end
+    if kind == "rank" and not Inventory.InRank(ply, value) then return "Not your rank" end
     return nil
 end
 

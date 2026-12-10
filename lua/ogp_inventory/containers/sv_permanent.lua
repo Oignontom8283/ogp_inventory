@@ -183,6 +183,6 @@ end)
 
 function Permanent.CanManage(ply, ent)
     if not IsValid(ply) or not IsValid(ent) or not Containers.Find(ent) then return false end
-    if not (ply.IsAdmin and ply:IsAdmin()) then return false end
+    if not Inventory.May(ply, Inventory.MANAGE) then return false end
     return hook.Run("OGPInventory.CanMakePermanent", ply, ent) ~= false
 end

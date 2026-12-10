@@ -1,8 +1,9 @@
--- Who a container belongs to. A prop made in the spawn menu belongs to a player (the owner of the prop protection); an admin can give it to
+-- Who a container belongs to. A prop made in the spawn menu belongs to a player (the owner of the prop protection); a player with the
+-- permission ogp_inventory.containers.manage can give it to
 --   the world (anyone may open it),
 --   a job (only the players of that team open it),
---   a rank (only the players of that user group open it);
--- an admin opens any of them. A container that belongs to a player cannot be made permanent: it has to belong to the world, a job or a rank first
+--   a rank of OGP (only the players of that rank, or of a rank that inherits from it, open it);
+-- a player with the permission ogp_inventory.containers.open_any opens any of them (limits/sh_permissions.lua). A container that belongs to a player cannot be made permanent: it has to belong to the world, a job or a rank first
 -- (containers/sv_permanent.lua). It is the right-click menu of the container: "Owner".
 --
 --   OGP.Inventory.Containers.Owner.Set(ent, "world")  (ent, "job", teamIndex)  (ent, "rank", "usergroup")  (ent, nil)   -- nil: back to the player's
@@ -41,8 +42,8 @@ end
 function Containers.WhyOwner(ply, ent)
     local kind, value = ent.OGPOwnerKind, ent.OGPOwnerValue
     if not kind or kind == "world" then return nil end
-    if ply.IsAdmin and ply:IsAdmin() then return nil end
+    if Inventory.May(ply, Inventory.OPEN_ANY) then return nil end
     if kind == "job" and not (ply.Team and ply:Team() == value) then return "that belongs to another job" end
-    if kind == "rank" and not (ply.GetUserGroup and ply:GetUserGroup() == value) then return "that belongs to another rank" end
+    if kind == "rank" and not Inventory.InRank(ply, value) then return "that belongs to another rank" end
     return nil
 end
