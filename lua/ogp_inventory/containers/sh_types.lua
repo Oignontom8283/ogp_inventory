@@ -144,10 +144,10 @@ end
 
 -- The types ---------------------------------------------------------------------------------------------------------------------------------------
 
--- Only the owner (and an admin) opens it; a container nobody owns is anyone's.
+-- Only the owner (and a player with the permission ogp_inventory.containers.open_any) opens it; a container nobody owns is anyone's.
 local function ownerOnly(ply, ent)
     local owner = ent.CPPIGetOwner and ent:CPPIGetOwner()
-    if IsValid(owner) and owner ~= ply and not (ply.IsAdmin and ply:IsAdmin()) then return false, "that is not yours" end
+    if IsValid(owner) and owner ~= ply and not Inventory.May(ply, Inventory.OPEN_ANY) then return false, "that is not yours" end
     return true
 end
 

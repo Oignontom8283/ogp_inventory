@@ -123,17 +123,25 @@ return function(T, Mock, root, coreRoot)
         T.eq(P.List()[1].pos.x, 7)
     end)
 
-    T.test("only an admin manages permanence, not even the owner of the prop, and a hook can refuse an admin", function()
+    T.test("only a player with the permission manages permanence, not an admin of the game nor the owner of the prop; a hook can refuse", function()
         local world, server, ply, Inv, ent = with()
         local P = Inv.Containers.Permanent
-        local stranger = { IsValid = function() return true end, IsAdmin = function() return false end }
-        local admin = { IsValid = function() return true end, IsAdmin = function() return true end }
-        T.falsy(P.CanManage(stranger, ent))
-        T.truthy(P.CanManage(admin, ent))
-        ent.CPPIGetOwner = function() return stranger end
-        T.falsy(P.CanManage(stranger, ent), "the owner of the prop is not an admin: no")
+        local Permissions, Ranks = server.env.OGP.Permissions, server.env.OGP.Ranks
+        function ply:IsAdmin() return true end
+        T.falsy(P.CanManage(ply, ent), "the groups of the game give nothing")
+        ent.CPPIGetOwner = function() return ply end
+        T.falsy(P.CanManage(ply, ent), "owning the prop neither")
+        T.truthy(Ranks.Create("builder", { name = "Builder", permissions = { "ogp_inventory.containers.manage" } }))
+        T.truthy(Permissions.SetRank(ply, "builder"))
+        T.truthy(P.CanManage(ply, ent), "a rank gives it")
+        Inv.TellPermissions(ply)
+        T.eq(ply:GetNW2Bool("OGPInv.May.ogp_inventory.containers.manage"), true, "the client is told, for the right-click menu")
+        T.contains(ply:GetNW2String("OGPInv.AllRanks"), "builder", "with the ranks the menu offers")
+        T.truthy(Permissions.Refuse(ply, "ogp_inventory.containers.manage"))
+        T.falsy(P.CanManage(ply, ent), "refused to the player alone")
+        T.truthy(Permissions.Unset(ply, "ogp_inventory.containers.manage"))
         server.env.hook.Add("OGPInventory.CanMakePermanent", "test", function() return false end)
-        T.falsy(P.CanManage(admin, ent), "a hook refuses")
+        T.falsy(P.CanManage(ply, ent), "a hook refuses")
     end)
 
     T.test("a container that belongs to a player cannot be made permanent: it goes to the world, a job or a rank first", function()
@@ -177,12 +185,11 @@ return function(T, Mock, root, coreRoot)
         T.falsy(Owner.Set(back, "devil", 1))
     end)
 
-    T.test("a container of a job or of a rank is opened by that job or that rank and by admins, the world's by anyone", function()
+    T.test("a container of a job or of a rank is opened by that job or that rank and with the permission open_any, the world's by anyone", function()
         local world, server, ply, Inv, ent = with()
         local Owner = Inv.Containers.Owner
+        local Permissions, Ranks = server.env.OGP.Permissions, server.env.OGP.Ranks
         function ply:Team() return self.team or 1 end
-        function ply:GetUserGroup() return self.group or "user" end
-        function ply:IsAdmin() return self.admin == true end
         T.truthy(Inv.Containers.Open(ply, ent), "a player's: as before")
         Inv.Containers.Close(ply)
         Owner.Set(ent, "world")
@@ -196,18 +203,30 @@ return function(T, Mock, root, coreRoot)
         ply.team = 2
         T.truthy(Inv.Containers.Open(ply, ent), "the job")
         Inv.Containers.Close(ply)
-        ply.team, ply.admin = 1, true
-        T.truthy(Inv.Containers.Open(ply, ent), "an admin")
+        ply.team = 1
+        T.truthy(Permissions.Grant(ply, "ogp_inventory.containers.open_any"))
+        T.truthy(Inv.Containers.Open(ply, ent), "with the permission")
         Inv.Containers.Close(ply)
-        ply.admin = false
+        T.truthy(Permissions.Unset(ply, "ogp_inventory.containers.open_any"))
 
+        -- a rank of OGP: its players, and the players of a rank that inherits from it
+        T.truthy(Ranks.Create("vip", { name = "VIP" }))
+        T.truthy(Ranks.Create("gold", { name = "Gold", inherits = "vip" }))
         Owner.Set(ent, "rank", "vip")
+        T.eq(ent:GetNW2String("OGPInv.Owner"), "Rank: VIP", "the card says the name of the rank")
         local ok2, why2 = Inv.Containers.Open(ply, ent)
         T.falsy(ok2)
         T.eq(why2, "that belongs to another rank")
-        ply.group = "vip"
+        function ply:GetUserGroup() return "vip" end
+        T.falsy(Inv.Containers.Open(ply, ent), "a group of the game of that name is not the rank")
+        T.truthy(Permissions.SetRank(ply, "vip"))
         T.truthy(Inv.Containers.Open(ply, ent), "the rank")
         Inv.Containers.Close(ply)
+        T.truthy(Permissions.SetRank(ply, "gold"))
+        T.truthy(Inv.Containers.Open(ply, ent), "a rank that inherits from it")
+        Inv.Containers.Close(ply)
+        Inv.TellPermissions(ply)
+        T.eq(ply:GetNW2String("OGPInv.Ranks"), ",gold,vip,everyone,", "the client is told, for the card")
 
         Owner.Set(ent, nil)
         T.eq(ent.OGPOwnerKind, nil, "back to the player")

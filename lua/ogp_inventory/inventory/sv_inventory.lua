@@ -323,7 +323,7 @@ function Inventory.WhyNot(ply, ent)
     local why = Inventory.WhyNotStorable(ent)
     if why then return why end
 
-    if Config.require_owner and ent.CPPIGetOwner then
+    if Config.require_owner and ent.CPPIGetOwner and not Inventory.May(ply, Inventory.TAKE_ANY) then
         local owner = ent:CPPIGetOwner()
         if IsValid(owner) and owner ~= ply then return "that is not yours" end
     end

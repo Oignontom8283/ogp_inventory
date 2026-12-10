@@ -151,7 +151,10 @@ function Containers.OwnerLabel(ent)
     local kind, value = ent.OGPOwnerKind, ent.OGPOwnerValue
     if kind == "world" then return "World" end
     if kind == "job" then return "Job: " .. ((team and team.GetName and team.GetName(tonumber(value) or 0)) or tostring(value)) end
-    if kind == "rank" then return "Rank: " .. tostring(value) end
+    if kind == "rank" then
+        local rank = OGP.Ranks and OGP.Ranks.Get and OGP.Ranks.Get(tostring(value))
+        return "Rank: " .. (rank and rank.name or tostring(value))
+    end
     local owner = ent.CPPIGetOwner and ent:CPPIGetOwner()
     if IsValid(owner) and owner.Nick then return tostring(owner:Nick()) end
     return ""
