@@ -156,13 +156,12 @@ return function(T, Mock, root, coreRoot)
 
     T.test("an inventory kept by an older version (no cells) is put in cells, and two items in the same cell are separated", function()
         local _, server, _, ply, Inv = setup({ deferClient = true })
-        Inv.Config.keep_inventory = "disk"
-        local path = "ogp_inventory/players/" .. ply.steamid64 .. ".json"
+        Inv.Config.keep_inventory = "database"
         local function raw(id, slot)
             return { id = id, handler = "ogp_inventory.prop", class = "a" .. id, name = "A" .. id, model = "", category = "props", weight = 1, count = 1, data = {}, slot = slot }
         end
-        server.files[path] = server.env.util.TableToJSON({ format = 1, nextId = 4, items = { raw("1", 3), raw("2", 3), raw("3", nil) } })
-        server.mtimes[path] = 1
+        server.env.OGP.DB.QueryNow("REPLACE INTO ogp_inventory_player (inventory, data, updated) VALUES (?, ?, 1)",
+            { ply.steamid64, server.env.util.TableToJSON({ format = 1, nextId = 4, items = { raw("1", 3), raw("2", 3), raw("3", nil) } }) })
         local slots = {}
         for _, it in ipairs(Inv.Items(ply)) do slots[#slots + 1] = it.slot end
         table.sort(slots)

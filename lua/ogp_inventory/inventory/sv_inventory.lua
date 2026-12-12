@@ -13,15 +13,23 @@
 -- picked up; "OGPInventory.Changed"(ply) after anything changed.
 --
 -- How long it lasts is a setting (keep_inventory): "never" (by default: it lives in memory and is lost when the player leaves), "session" (in
--- memory until the server stops: the player finds it when they come back), "disk" (in garrysmod/data/ogp_inventory/players/<steamid64>.json).
--- With inventory_per_job each job has its own (the file is <steamid64>_<team>.json); clear_on_job_change empties it when the job changes.
+-- memory until the server stops: the player finds it when they come back), "database" (in the table ogp_inventory_player of OGP's database: the
+-- game's sv.db, or the MySQL server that several servers share).
+-- With inventory_per_job each job has its own (the key is <steamid64>_<team>); clear_on_job_change empties it when the job changes.
 
 local Inventory = OGP.Inventory
 local Limits, Config = Inventory.Limits, Inventory.Config
+local DB = OGP.DB
 
 local FORMAT = 1
-local FOLDER = "ogp_inventory/players/"
+local TABLE = "ogp_inventory_player"
 local SAVE_DELAY = 2
+
+DB.Migrate("ogp_inventory", {
+    function(T)
+        return "CREATE TABLE IF NOT EXISTS " .. TABLE .. " (inventory " .. T.key(96) .. " PRIMARY KEY, data " .. T.text .. " NOT NULL, updated " .. T.int .. " NOT NULL)"
+    end,
+}, { [TABLE] = "keyed" })
 
 local inventories = {} -- player -> { items = {...}, nextId = 1 }
 local teams = {}       -- player -> the team their inventory belongs to (with inventory_per_job)
@@ -29,6 +37,7 @@ local session = {}     -- key -> an inventory kept in memory until the server st
 local scheduled = {}
 
 local function keep() return Config.keep_inventory end
+local function inDatabase() return keep() == "database" end
 
 -- What an inventory is kept under: the player, and their job when each job has its own.
 local function keyOf(ply, team)
@@ -38,29 +47,33 @@ local function keyOf(ply, team)
     return id
 end
 
-local function path(ply, team)
-    if keep() ~= "disk" then return nil end
-    local key = keyOf(ply, team)
-    return key and (FOLDER .. key .. ".json") or nil
+-- What the database keeps for this player (nil: nothing is kept, or a bot).
+local function stored(ply, team)
+    if not inDatabase() then return nil end
+    return keyOf(ply, team)
 end
 
-local function save(ply)
+local function encode(inv) return util.TableToJSON({ format = FORMAT, nextId = inv.nextId, items = inv.items }) end
+
+-- wait: the server is stopping and waits for the database (MySQL too).
+local function save(ply, wait)
     scheduled[ply] = nil
-    local inv, file = inventories[ply], path(ply, teams[ply])
-    if not inv or not file then return end
-    OGP.Files.WriteJSON(file, { format = FORMAT, nextId = inv.nextId, items = inv.items })
+    local inv, key = inventories[ply], stored(ply, teams[ply])
+    if not inv or not key then return end
+    local statement = { "REPLACE INTO " .. TABLE .. " (inventory, data, updated) VALUES (?, ?, ?)", { key, encode(inv), os.time() } }
+    if wait then DB.Transaction({ statement }, nil, true) else DB.Query(statement[1], statement[2]) end
 end
 
 local function changed(ply)
     hook.Run("OGPInventory.Changed", ply)
-    if scheduled[ply] or not path(ply, teams[ply]) then return end
+    if scheduled[ply] or not stored(ply, teams[ply]) then return end
     scheduled[ply] = true
     timer.Simple(SAVE_DELAY, function()
         if scheduled[ply] then save(ply) end
     end)
 end
 
--- Puts away the inventory of a player who leaves or changes job: written to its file (disk), kept in memory (session), or let go (never).
+-- Puts away the inventory of a player who leaves or changes job: written to the database, kept in memory (session), or let go (never).
 local function putAway(ply)
     local inv = inventories[ply]
     if scheduled[ply] then save(ply) end
@@ -78,10 +91,13 @@ local function load(ply)
         inv, session[key] = session[key], nil -- taken out: it is the player's again
         return inv
     end
-    local file = path(ply)
-    local stored = file and OGP.Files.ReadJSON(file, FORMAT)
-    if stored and type(stored.items) == "table" then
-        for _, item in ipairs(stored.items) do
+    local doc
+    if inDatabase() and key then
+        local rows = DB.QueryNow("SELECT data FROM " .. TABLE .. " WHERE inventory = ?", { key })
+        doc = rows and rows[1] and util.JSONToTable(rows[1].data)
+    end
+    if doc and type(doc.items) == "table" then
+        for _, item in ipairs(doc.items) do
             if type(item) == "table" and type(item.id) == "string" and type(item.handler) == "string" and (tonumber(item.count) or 0) >= 1 then
                 item.count = math.floor(item.count)
                 item.data = type(item.data) == "table" and item.data or {}
@@ -92,7 +108,7 @@ local function load(ply)
                 inv.items[#inv.items + 1] = item
             end
         end
-        inv.nextId = math.max(1, math.floor(tonumber(stored.nextId) or 1))
+        inv.nextId = math.max(1, math.floor(tonumber(doc.nextId) or 1))
     end
     -- every item in a cell of its own: the ones that have none (an older file) or share one are put in the first cell that is free
     local taken, orphans = {}, {}
@@ -465,8 +481,9 @@ hook.Add("PlayerDisconnected", "OGPInventory", function(ply)
 end)
 
 -- Writes every inventory now (the server is stopping, or a test).
-function Inventory.SaveAll()
-    for ply in pairs(inventories) do save(ply) end
+function Inventory.SaveAll(wait)
+    for ply in pairs(inventories) do save(ply, wait) end
 end
 
-hook.Add("ShutDown", "OGPInventory", function() Inventory.SaveAll() end)
+hook.Add("ShutDown", "OGPInventory", function() Inventory.SaveAll(true) end)
+hook.Add("OGP.DBBeforeSwitch", "OGPInventory", function() Inventory.SaveAll(true) end)
