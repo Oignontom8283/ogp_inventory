@@ -43,8 +43,8 @@ Config.Add("require_owner", true, "A player can only pick up what they own, when
 Config.Add("allow_constrained", false, "Objects that are welded, roped or otherwise linked to another can be picked up",
     { category = "pickup" })
 
-Config.Add("keep_inventory", "never", "What becomes of an inventory when its player leaves or the server stops: never (it is lost), session (kept until the server stops: the player finds it when they come back), disk (kept in garrysmod/data, across restarts)",
-    { category = "keeping", enum = { "never", "session", "disk" } })
+Config.Add("keep_inventory", "never", "What becomes of an inventory when its player leaves or the server stops: never (it is lost), session (kept until the server stops: the player finds it when they come back), database (kept in the OGP database, across restarts)",
+    { category = "keeping", enum = { "never", "session", "database" } })
 Config.Add("inventory_per_job", false, "Each job has an inventory of its own: changing job puts the inventory away and takes out the one of the new job (kept as keep_inventory says)",
     { category = "keeping" })
 Config.Add("clear_on_job_change", false, "The inventory is emptied when the player changes job (when inventory_per_job is off)",

@@ -15,8 +15,8 @@ OGP.Addon.Declare({
     id = "ogp_inventory",
     name = "OGP Inventory",
     description = "An inventory apart from the game's: props, entities, weapons, ammunition and food, with all their data.",
-    version = "0.2.0",
-    requires = { ogp_core = ">=0.14" }, -- its permissions and ranks
+    version = "0.3.0",
+    requires = { ogp_core = ">=0.21" }, -- its permissions and ranks, its database
     optional = { ogp_ui = ">=0.1" }, -- the view that comes with it; another addon can bring its own
 })
 

@@ -95,23 +95,25 @@ return function(T, Mock, root, coreRoot)
         T.eq((Inv.Remove(ply, "nonsense")), false)
     end)
 
-    T.test("the inventory is kept in a file per player and comes back when they join again", function()
+    T.test("the inventory is kept in the database per player and comes back when they join again", function()
         local world, server, client, ply, Inv = setup()
-        Inv.Config.keep_inventory = "disk"
+        Inv.Config.keep_inventory = "database"
         Inv.Add(ply, item(Inv, "crate", 2, 5, { Skin = 3 }))
         Inv.Add(ply, item(Inv, "barrel", 7, 1))
-        world:Flush() -- the file is written a moment later
-        local path = "ogp_inventory/players/" .. ply.steamid64 .. ".json"
-        T.truthy(server.files[path], "a file for this player")
+        world:Flush() -- it is written a moment later
+        local rows = server.env.OGP.DB.QueryNow("SELECT * FROM ogp_inventory_player WHERE inventory = ?", { ply.steamid64 })
+        T.eq(#rows, 1, "a row for this player")
+        T.eq(server.files["ogp_inventory/players/" .. ply.steamid64 .. ".json"], nil, "no file any more")
 
-        -- the server starts again with the same files
+        -- the server starts again with the same database
         local world2 = Mock.NewWorld(coreRoot)
+        world2.sqlite = world.sqlite
         world2:AddAddon(root, "ogp_inventory")
         local server2 = world2:NewServer()
         server2.files, server2.dirs = server.files, server.dirs
         require("fakes").server(world2, server2.env)
         server2:Boot()
-        server2.env.OGP.Inventory.Config.keep_inventory = "disk"
+        server2.env.OGP.Inventory.Config.keep_inventory = "database"
         local again = world2:NewClient("alice")
         require("fakes").player(again.localPlayer, server2.env, world2)
         again:Boot()
@@ -124,11 +126,10 @@ return function(T, Mock, root, coreRoot)
         T.eq(server2.env.OGP.Inventory.Items(again.localPlayer)[3].id, "3", "the numbers go on")
     end)
 
-    T.test("a damaged line of the file is left out and a category that is gone becomes Other", function()
+    T.test("a damaged line of the inventory is left out and a category that is gone becomes Other", function()
         local world, server, _, ply, Inv = setup({ deferClient = true })
-        Inv.Config.keep_inventory = "disk"
-        local path = "ogp_inventory/players/" .. ply.steamid64 .. ".json"
-        server.files[path] = server.env.util.TableToJSON({
+        Inv.Config.keep_inventory = "database"
+        local data = server.env.util.TableToJSON({
             format = 1, nextId = 5,
             items = {
                 { id = "1", handler = "ogp_inventory.prop", class = "a", name = "A", model = "", category = "vanished", weight = 1, count = 2, data = {} },
@@ -136,17 +137,17 @@ return function(T, Mock, root, coreRoot)
                 "garbage",
             },
         })
-        server.mtimes[path] = 1
+        server.env.OGP.DB.QueryNow("REPLACE INTO ogp_inventory_player (inventory, data, updated) VALUES (?, ?, 1)", { ply.steamid64, data })
         T.eq(#Inv.Items(ply), 1)
         T.eq(Inv.Items(ply)[1].category, "other")
     end)
 
     T.test("a player who leaves has their inventory written and forgotten", function()
         local world, server, client, ply, Inv = setup()
-        Inv.Config.keep_inventory = "disk"
+        Inv.Config.keep_inventory = "database"
         Inv.Add(ply, item(Inv, "crate", 1, 1))
         server.env.hook.Run("PlayerDisconnected", ply)
-        T.truthy(server.files["ogp_inventory/players/" .. ply.steamid64 .. ".json"], "written at once")
+        T.eq(#server.env.OGP.DB.QueryNow("SELECT * FROM ogp_inventory_player WHERE inventory = ?", { ply.steamid64 }), 1, "written at once")
     end)
 
     T.test("walking over a weapon does not pick it up any more, but a weapon that is given still arrives", function()
@@ -163,7 +164,7 @@ return function(T, Mock, root, coreRoot)
         Inv.Add(ply, item(Inv, "crate", 1, 3))
         world:Flush()
         server.env.hook.Run("PlayerDisconnected", ply)
-        T.eq(server.files["ogp_inventory/players/" .. ply.steamid64 .. ".json"], nil, "no file")
+        T.eq(#server.env.OGP.DB.QueryNow("SELECT * FROM ogp_inventory_player"), 0, "nothing kept")
         T.eq(#Inv.Items(ply), 0, "gone")
     end)
 
@@ -172,7 +173,7 @@ return function(T, Mock, root, coreRoot)
         Inv.Config.keep_inventory = "session"
         Inv.Add(ply, item(Inv, "crate", 1, 3))
         server.env.hook.Run("PlayerDisconnected", ply)
-        T.eq(server.files["ogp_inventory/players/" .. ply.steamid64 .. ".json"], nil, "no file")
+        T.eq(#server.env.OGP.DB.QueryNow("SELECT * FROM ogp_inventory_player"), 0, "nothing in the database")
         T.eq(#Inv.Items(ply), 1, "found again")
         T.eq(Inv.Items(ply)[1].count, 3)
     end)
