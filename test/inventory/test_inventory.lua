@@ -199,4 +199,21 @@ return function(T, Mock, root, coreRoot)
         server.env.hook.Run("OnPlayerChangedTeam", ply, 1, 2)
         T.eq(#Inv.Items(ply), 0, "emptied")
     end)
+
+    T.test("with OGP Admin, the sheet of a player has a page for their inventory, for who has ogp_inventory.view", function()
+        local world, server, client, ply, Inv = setup()
+        local env = server.env
+        local queries, pages = {}, {}
+        env.OGP.Admin = { AddQuery = function(name, def) queries[name] = def end, AddPlayerPage = function(id, def) pages[id] = def end }
+        env.hook.Run("OGP.Admin.Loaded")
+        T.eq(pages.ogp_inventory.query, "inventory.of")
+        T.eq(queries["inventory.of"].permission, "ogp_inventory.view")
+        Inv.Add(ply, item(Inv, "crate", 12, 2))
+        local answer = queries["inventory.of"].run(nil, { id = ply:SteamID64() })
+        T.eq(#answer.rows, 1)
+        T.eq(answer.rows[1].name, "crate")
+        local refused, why = queries["inventory.of"].run(nil, { id = "76561198000000000" })
+        T.eq(refused, false)
+        T.truthy(why)
+    end)
 end
